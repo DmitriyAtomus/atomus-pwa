@@ -231,7 +231,7 @@ function _sentryUiSpan(op, name, fn) {
 
 
 // Версия приложения — обновляется при каждом релизе вместе с CACHE_VERSION в sw.js
-const APP_VERSION = "v2.46.327";
+const APP_VERSION = "v2.46.328";
 const APP_VERSION_DATE = "01.12.2026";
 
 // ============ ЭТАП 29: ПРОВЕРКА ПРАВ ============
@@ -9167,7 +9167,7 @@ async function resumeUnfinishedWork(workId, stageId) {
     await fetch(API_BASE + '/api/production/works/' + workId + '/start-helping', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
-      body: JSON.stringify(stageId ? { stage_id: stageId } : {}),
+      body: JSON.stringify(stageId ? { stage_id: stageId, as_self: true } : { as_self: true }),
     });
     state._unfinishedWork = null;
     const b = document.getElementById('pwd-resume-banner'); if (b) b.remove();
@@ -10922,7 +10922,7 @@ function renderProductionWorkDetail(w) {
           else noteText = '<div class="jrn-note">' + escapeHtml(s.note) + '</div>';
         }
         const _h = (s.hours != null) ? parseFloat(s.hours) : null;
-        html += '<div class="jrn-e' + (s.role === 'main' ? ' jrn-main' : '') + ' jrn-has-acts" id="pwd-session-row-' + s.id + '" data-session-id="' + s.id + '" data-session-date="' + escapeHtml(s.session_date || '') + '" data-hours="' + (s.hours != null ? s.hours : '') + '" data-note="' + escapeHtml(s.note || '') + '">' +
+        html += '<div class="jrn-e' + (s.role === 'main' ? ' jrn-main' : '') + ' jrn-has-acts" id="pwd-session-row-' + s.id + '" data-session-id="' + s.id + '" data-session-date="' + escapeHtml(s.session_date || '') + '" data-hours="' + (s.hours != null ? s.hours : '') + '" data-note="' + escapeHtml(s.note || '') + '" data-employee-id="' + (s.employee_id || '') + '" data-stage-id="' + (s.stage_id || '') + '">' +
                   '<div class="pkb-wl-avatar ac-' + avColorIdx + ' jrn-ava">' + escapeHtml(initials) + '</div>' +
                   '<div class="jrn-top">' +
                     '<span class="jrn-nm">' + escapeHtml(s.employee_short_name || s.employee_full_name || ('#' + s.employee_id)) + '</span>' +
@@ -11633,6 +11633,14 @@ async function pwdStageToggleDone(workId, sid, makeDone) {
   _pwdStagesRefreshCard(workId);
 }
 
+// v2.46.328 (COD-14): честный тост — на кого пошли часы
+function _pwdStartedToast(d) {
+  const ps = (d && d.performers) || [];
+  const me = (d && d.source) === 'self' || (d && d.source) === 'self_default';
+  if (!ps.length || me) return 'Часики пошли ⏱';
+  return 'Часики пошли ⏱ · на ' + ps.map(p => p.name).join(', ');
+}
+
 async function pwdStageStart(workId, stageTypeId) {
   const c = window._pwdStagesCache || {};
   const st = (c.items || []).find(x => x.stage_type_id === stageTypeId && !x.is_done) ||
@@ -11648,8 +11656,16 @@ async function pwdStageStart(workId, stageTypeId) {
     }
   }
   try {
-    const r = await apiPost('/api/production/works/' + workId + '/start-helping', { stage_id: stageTypeId });
-    if (r && r.ok) showToast('Часики пошли ⏱', 'success');
+    // v2.46.328 (COD-14): часы — исполнителю этапа → ответственному → нажавшему.
+    // Если этап чужой, а запускать за другого нельзя — спрашиваем, не стартуем молча.
+    let r = await apiPost('/api/production/works/' + workId + '/start-helping', { stage_id: stageTypeId });
+    if (r && r.status === 409 && r.data && r.data.error === 'performer_choice_required') {
+      const q = (r.data.message || 'Исполнитель не назначен.') +
+        '\n\nНачать таймер на тебя (делаешь сам)?';
+      if (!confirm(q)) { _pwdStagesRefreshCard(workId); return; }
+      r = await apiPost('/api/production/works/' + workId + '/start-helping', { stage_id: stageTypeId, as_self: true });
+    }
+    if (r && r.ok) showToast(_pwdStartedToast(r.data), 'success');
     else showToast(((r && r.data) || {}).message || 'Не удалось начать', 'error');
   } catch (e) { showToast('Ошибка соединения', 'error'); }
   _pwdStagesRefreshCard(workId);
@@ -11913,8 +11929,9 @@ async function togglePwdHelp(workId, willStart) {
       title: 'Какой этап ты делаешь?',
       onPick: async (stageId) => {
         try {
+          // «Я работаю над этим» — явно на себя (v2.46.328)
           await apiPost('/api/production/works/' + workId + '/start-helping',
-                        stageId ? { stage_id: stageId } : {});
+                        stageId ? { stage_id: stageId, as_self: true } : { as_self: true });
           showToast('Часики пошли ⏱', 'success');
           const fresh = await apiGet('/api/production/works/' + workId);
           renderProductionWorkDetail(fresh);
@@ -12345,12 +12362,19 @@ function editPwdSession(sessionId, workId) {
   const curDate  = row.getAttribute('data-session-date') || '';
   const curHours = row.getAttribute('data-hours') || '';
   const curNote  = row.getAttribute('data-note') || '';
+  const curEmp   = row.getAttribute('data-employee-id') || '';
+  const curStage = row.getAttribute('data-stage-id') || '';
   row.classList.add('pwd-session-editing');
   row.innerHTML =
     '<div class="pwd-session-body" style="flex:1;">' +
       '<div class="pwd-session-edit-grid">' +
         '<div><label>Дата</label><input type="date" id="pwd-es-date-' + sessionId + '" value="' + escapeHtml(curDate) + '"></div>' +
         '<div><label>Часы</label><input type="number" id="pwd-es-hours-' + sessionId + '" step="0.5" min="0" max="24" value="' + escapeHtml(curHours) + '"></div>' +
+      '</div>' +
+      // v2.46.328 (COD-14): перенос часов на исполнителя и в «факт» этапа
+      '<div class="pwd-session-edit-grid">' +
+        '<div><label>Сотрудник</label><select id="pwd-es-emp-' + sessionId + '" data-cur="' + escapeHtml(curEmp) + '"><option value="' + escapeHtml(curEmp) + '">…</option></select></div>' +
+        '<div><label>Этап</label><select id="pwd-es-stage-' + sessionId + '" data-cur="' + escapeHtml(curStage) + '"><option value="' + escapeHtml(curStage) + '">…</option></select></div>' +
       '</div>' +
       '<label style="font-size:11px;color:var(--text-light);margin-top:6px;display:block;">Что делал</label>' +
       '<textarea id="pwd-es-note-' + sessionId + '" rows="2" class="pwd-session-edit-note">' + escapeHtml(curNote) + '</textarea>' +
@@ -12359,6 +12383,26 @@ function editPwdSession(sessionId, workId) {
         '<button class="pkb-btn primary" onclick="saveEditedPwdSession(' + sessionId + ',' + workId + ')"><i class="ti ti-device-floppy"></i> Сохранить</button>' +
       '</div>' +
     '</div>';
+  _pwdSessionEditFill(sessionId, workId);
+}
+
+async function _pwdSessionEditFill(sessionId, workId) {
+  const es = document.getElementById('pwd-es-emp-' + sessionId);
+  const ss = document.getElementById('pwd-es-stage-' + sessionId);
+  if (es) {
+    const cur = es.getAttribute('data-cur') || '';
+    const emps = await _pwdLoadEmployees();
+    es.innerHTML = emps.map(e => '<option value="' + e.id + '"' + (String(e.id) === cur ? ' selected' : '') + '>' +
+      escapeHtml(e.short_name || e.full_name || ('#' + e.id)) + '</option>').join('');
+  }
+  if (ss) {
+    const cur = ss.getAttribute('data-cur') || '';
+    let items = [];
+    try { items = ((await apiGet('/api/production/works/' + workId + '/stages')).items) || []; } catch (e) { items = []; }
+    if (!items.length) items = (await _loadWorkStages()).map(x => ({ stage_type_id: x.id, name: x.name }));
+    ss.innerHTML = '<option value="">— без этапа —</option>' + items.map(x => '<option value="' + x.stage_type_id + '"' +
+      (String(x.stage_type_id) === cur ? ' selected' : '') + '>' + escapeHtml(x.name) + '</option>').join('');
+  }
 }
 
 async function saveEditedPwdSession(sessionId, workId) {
@@ -12371,6 +12415,10 @@ async function saveEditedPwdSession(sessionId, workId) {
     hours:        hoursEl && hoursEl.value !== '' ? parseFloat(hoursEl.value) : null,
     note:         noteEl ? noteEl.value : '',
   };
+  const empEl = document.getElementById('pwd-es-emp-' + sessionId);
+  const stgEl = document.getElementById('pwd-es-stage-' + sessionId);
+  if (empEl && empEl.value && empEl.value !== (empEl.getAttribute('data-cur') || '')) body.employee_id = parseInt(empEl.value, 10);
+  if (stgEl && stgEl.value !== (stgEl.getAttribute('data-cur') || '')) body.stage_id = stgEl.value ? parseInt(stgEl.value, 10) : null;
   try {
     await apiPatch('/api/production/work-sessions/' + sessionId, body);
     showToast('Запись обновлена', 'success');
@@ -20664,14 +20712,42 @@ async function openMyDayStart(workId) {
     return;
   }
   var selfId = (_myday.employee && _myday.employee.id) || null;
-  _mds = { workId: workId, stageId: null, performers: selfId ? [selfId] : [], workStages: null };
+  _mds = { workId: workId, stageId: null, performers: selfId ? [selfId] : [], workStages: null,
+           touched: false, assigned: null, workAssigned: null };
   // v2.45.760: у работы с чек-листом (чиллер) этап выбирается из него
   try {
     const r = await apiGet('/api/production/works/' + workId + '/stages');
     _mds.workStages = r.items || [];
   } catch (e) { _mds.workStages = null; }
+  // v2.46.328 (COD-14): по умолчанию «кто делает» — исполнитель работы, не «Я»
+  try {
+    const d = await apiGet('/api/production/works/' + workId + '/default-performer');
+    _mds.workAssigned = (d && d.performer) || null;
+  } catch (e) { _mds.workAssigned = null; }
+  _mdsApplyDefaultPerformer();
   _renderMyDayModal(_mydayStartModalHtml());
   setTimeout(() => { const d = document.getElementById('mds-note'); if (d) d.focus(); }, 60);
+}
+
+// v2.46.328 (COD-14): исполнитель этапа (из чек-листа) → ответственный за работу
+// → «Я». Пока пользователь сам не трогал «Кто делает». Без права запускать за
+// другого чужого исполнителя не отмечаем — подсказка в модалке.
+function _mdsAssignedFor(stageTypeId) {
+  const st = stageTypeId != null ? ((_mds.workStages || []).find(x => x.stage_type_id === stageTypeId && !x.is_done && x.assignee_id) ||
+                                    (_mds.workStages || []).find(x => x.stage_type_id === stageTypeId && x.assignee_id)) : null;
+  if (st) return { employee_id: st.assignee_id, name: st.assignee_name || '', source: 'stage' };
+  return _mds.workAssigned || null;
+}
+function _mdsApplyDefaultPerformer() {
+  if (!_mds || _mds.touched) return;
+  const selfId = (_myday && _myday.employee && _myday.employee.id) || null;
+  const a = _mdsAssignedFor(_mds.stageId);
+  _mds.assigned = a;
+  if (a && a.employee_id !== selfId) {
+    _mds.performers = (_myday && _myday.can_manage_others) ? [a.employee_id] : [];
+  } else {
+    _mds.performers = selfId ? [selfId] : [];
+  }
 }
 
 function _renderMyDayModal(inner) {
@@ -20710,7 +20786,17 @@ function _mydayStartModalHtml() {
   // v2.45.706: «Кто делает» — я в списке первым (по умолчанию выбран);
   // директор может снять себя и отметить работу за сборщика
   const selfEmp = _myday.employee && _myday.employee.id ? _myday.employee : null;
-  const people = (selfEmp ? [{ id: selfEmp.id, name: selfEmp.name, self: true }] : []).concat(mates.slice(0, 12));
+  let people = (selfEmp ? [{ id: selfEmp.id, name: selfEmp.name, self: true }] : []).concat(mates.slice(0, 12));
+  const asg = _mds.assigned;
+  // исполнитель этапа/работы — первым после «Я», даже если его нет среди напарников
+  if (asg && asg.employee_id && !people.some(p => p.id === asg.employee_id)) {
+    people.splice(selfEmp ? 1 : 0, 0, { id: asg.employee_id, name: asg.name || ('#' + asg.employee_id) });
+  }
+  if (asg && asg.employee_id && (!selfEmp || asg.employee_id !== selfEmp.id)) {
+    h += '<div class="myday-msub mds-assigned">' + (asg.source === 'stage' ? 'Исполнитель этапа: ' : 'Ответственный за работу: ') +
+      '<b>' + escapeHtml(asg.name || '') + '</b>' +
+      (_myday.can_manage_others ? '' : ' — запустить за него может мастер; если делаешь ты, отметь «Я»') + '</div>';
+  }
   if (people.length) {
     h += '<div class="myday-lbl">Кто делает (время запишется каждому)</div><div class="myday-chips">' +
       people.map(mt => '<span class="myday-chip' + (_mds.performers.indexOf(mt.id) >= 0 ? ' on' : '') + '" onclick="mdsMate(' + mt.id + ')">' +
@@ -20754,7 +20840,7 @@ function mdsUseNote(i, elBtn) {
   if (inp && txt) { inp.value = txt; inp.focus(); }
   mdsNoteChips();
 }
-function mdsStage(id) { _mds.stageId = (_mds.stageId === id ? null : id); _mdsKeepNoteRerender(); }
+function mdsStage(id) { _mds.stageId = (_mds.stageId === id ? null : id); _mdsApplyDefaultPerformer(); _mdsKeepNoteRerender(); }
 // v2.45.760: выбор этапа из чек-листа работы (значение — stage_type_id, как у таймера)
 function mdsWorkStage(rowId) {
   const all = (_mds && _mds.workStages) || [];
@@ -20763,9 +20849,11 @@ function mdsWorkStage(rowId) {
   const locked = _pwdStageLocked(st, _pwdStagesByPos(all));
   if (locked) { showToast('🔒 Ждём: ' + locked.join(', '), 'error'); return; }
   _mds.stageId = (_mds.stageId === st.stage_type_id ? null : st.stage_type_id);
+  _mdsApplyDefaultPerformer();
   _mdsKeepNoteRerender();
 }
 function mdsMate(id) {
+  _mds.touched = true;
   const k = _mds.performers.indexOf(id);
   if (k >= 0) _mds.performers.splice(k, 1); else _mds.performers.push(id);
   _mdsKeepNoteRerender();
