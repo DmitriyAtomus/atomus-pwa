@@ -36,6 +36,7 @@ test('готовый блок работы дописывает строку к�
 
 test('покупная позиция со склада не подписана как производство', () => {
   assert.match(what, /row\.allocated_source === 'warehouse_units'/);
-  assert.match(what, /Закрыто со склада готовыми единицами модели/);
-  assert.match(what, /fromUnits \? 'Закрыто готовой единицей со склада\.'/);
+  assert.match(what, /готовыми единицами модели\. Это складской остаток, не производство\./);
+  assert.match(what, /fromUnits \? unitsLeftText\(row\)/);
+  assert.ok(!what.includes('Закрыто готовой единицей со склада'));
 });
