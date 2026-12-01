@@ -487,6 +487,19 @@
     st.shippingTimer = setTimeout(refreshShippingClock, 60000);
   }
 
+  // v2.46.327 (COD-13): частичное покрытие — «Со склада 1 из 3, осталось 2», а не «закрыта»
+  function unitsCoverageText(covered, qty) {
+    var q = Number(qty) || 0, c = Math.min(Number(covered) || 0, q);
+    if (c <= 1e-9) return 'Со склада 0 из ' + fmt(q);
+    if (c + 1e-9 >= q) return 'Со склада ' + fmt(c) + ' из ' + fmt(q) + ', позиция закрыта';
+    return 'Со склада ' + fmt(c) + ' из ' + fmt(q) + ', осталось ' + fmt(q - c);
+  }
+
+  function unitsLeftText(row) {
+    var q = Number(row.qty) || 0, c = Math.min(Number(row.warehouse_units_qty || row.production_allocated_qty) || 0, q);
+    return c + 1e-9 >= q ? 'Закупать не нужно.' : 'К закупке: ' + fmt(q - c) + ' ' + unit(row.unit);
+  }
+
   function productCard(row, withContract) {
     var id = row.id || ('ci:' + row.contract_item_id), open = Object.prototype.hasOwnProperty.call(st.open, id) ? !!st.open[id] : false;
     var summary = row.summary || summaryOf([row]), normal = collectOrderable([row]), manual = manualLines([row]);
@@ -497,12 +510,12 @@
     var body = '';
     // v2.46.326 (COD-13): у покупной модели «сборка» — готовая единица на складе, не производство
     var fromUnits = row.allocated_source === 'warehouse_units';
-    if (fromUnits) body += '<div class="wtb-production-note">Закрыто со склада готовыми единицами модели: ' + fmt(row.warehouse_units_qty || row.production_allocated_qty) + ' ' + unit(row.unit) + '. Это складской остаток, не производство.</div>';
+    if (fromUnits) body += '<div class="wtb-production-note">' + _esc(unitsCoverageText(row.warehouse_units_qty || row.production_allocated_qty, row.qty)) + ' — готовыми единицами модели. Это складской остаток, не производство.</div>';
     else if (row.production_allocated_qty > 0) body += '<div class="wtb-production-note">Изделий уже выделено в производство / готово: ' + fmt(row.production_allocated_qty) + ' ' + unit(row.unit) + '. Комплектующие ниже рассчитаны на оставшийся объём.</div>';
     body += '<div class="wtb-bom-source"><span>Состав из производственной номенклатуры</span><span>' + positionText((row.children || []).length) + '</span></div>';
     if (pending.length) body += '<div class="wtb-reserve-summary"><div><b>На складе есть ' + positionText(pending.length) + ' без резерва</b><small>Резерв выделяет комплектующие со склада под это изделие.</small></div><button type="button" class="wtb-small-btn" data-wtb-reserve="' + row.contract_item_id + '">Зарезервировать всё</button></div>';
     if ((row.children || []).length || (row.bom_nodes || []).length) body += productComponents(row);
-    else body += '<div class="wtb-direct-state">' + ((row.data_errors || []).length ? 'Состав изделия не заполнен. Требуется проверка номенклатуры.' : row.historical ? 'Отправлено заказчику' : row.production_allocated_qty >= row.qty ? (fromUnits ? 'Закрыто готовой единицей со склада.' : 'Изделие уже выделено под договор.') : 'Покупная позиция договора · ' + fmt(row.direct_need || row.qty) + ' ' + unit(row.unit)) + '</div>';
+    else body += '<div class="wtb-direct-state">' + ((row.data_errors || []).length ? 'Состав изделия не заполнен. Требуется проверка номенклатуры.' : row.historical ? 'Отправлено заказчику' : fromUnits ? unitsLeftText(row) : row.production_allocated_qty >= row.qty ? 'Изделие уже выделено под договор.' : 'Покупная позиция договора · ' + fmt(row.direct_need || row.qty) + ' ' + unit(row.unit)) + '</div>';
     if (warnings.length) body += '<details class="wtb-diagnostics"><summary>Проверить состав · ' + warnings.length + '</summary>' + renderWarns(warnings) + '</details>';
     return '<section class="wtb-card ' + statusClass(row.status) + (open ? ' open' : '') + '" data-wtb-open="' + _esc(id) + '"><div class="wtb-ch">' +
       '<div class="wtb-pos">' + (normal.length ? '<label class="wtb-check"><input type="checkbox" aria-label="Выбрать комплектующие изделия" data-wtb-line-group="' + _esc(id) + '"' + (checked ? ' checked' : '') + '></label>' : _esc(row.position_no || '')) + '</div>' +
