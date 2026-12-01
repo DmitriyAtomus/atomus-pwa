@@ -231,8 +231,8 @@ function _sentryUiSpan(op, name, fn) {
 
 
 // Версия приложения — обновляется при каждом релизе вместе с CACHE_VERSION в sw.js
-const APP_VERSION = "v2.46.325";
-const APP_VERSION_DATE = "27.11.2026";
+const APP_VERSION = "v2.46.326";
+const APP_VERSION_DATE = "01.12.2026";
 
 // ============ ЭТАП 29: ПРОВЕРКА ПРАВ ============
 // hasPermission(key) — true если у текущего пользователя есть указанный permission.
@@ -12591,6 +12591,23 @@ async function setProductionWorkKitStatus(workId, kitStatus) {
 
 // v2.45.1016: блок «дефицита нет» — человеческим языком, с цифрами склада.
 // Разводим четыре разных ситуации, которые раньше показывались одной фразой.
+function renderPkbMfgBodyLine(w) {
+  const body = w.mfg_body || [];
+  if (!body.length) return '';
+  return body.map(m => {
+    const parts = encodeURIComponent(JSON.stringify(m.parts || []));
+    const n = Number(m.matched_count || 0), total = Number(m.parts_count || 0);
+    return '<div class="pkb-mfg-match">' +
+      '<span class="pkb-mfg-ico"><i class="ti ti-building-factory-2"></i></span>' +
+      '<span class="pkb-mfg-copy"><b>Корпус ' + escapeHtml(m.item_designation || m.item_name || '') + '</b>' +
+        '<small>' + escapeHtml(m.item_name || '') + ' · в техкарте ' + n + (total ? ' из ' + total : '') + ' ' +
+        plural(total || n, 'детали', 'деталей', 'деталей') + '</small></span>' +
+      '<button class="pkb-mfg-go" onclick="event.stopPropagation();openMfgFromProduction(' +
+        Number(m.item_id) + ',\'' + parts + '\')"><i class="ti ti-arrow-right"></i> Открыть корпус</button>' +
+    '</div>';
+  }).join('');
+}
+
 function renderPkbBomReadyBlock(w) {
   const qty       = Number(w.qty || 1);
   const model     = escapeHtml(w.model_name || 'изделие');
@@ -12612,11 +12629,12 @@ function renderPkbBomReadyBlock(w) {
     '</div>';
 
   // Комплектующие: если сборка уже сделана — они не «лежат на складе», а списаны в неё.
-  const partsLine = w.assembly_built
+  // v2.46.326 (COD-13): корпус из базы «Изготовление корпусов» виден и без дефицита.
+  const partsLine = (w.assembly_built
     ? info('Комплектующие по техкарте уже списаны на эту сборку — второй раз их брать не нужно.')
     : ok('Комплектующие по техкарте на складе есть' +
          (bomTotal ? ': все ' + bomTotal + ' ' + plural(bomTotal, 'позиция', 'позиции', 'позиций') + ' в наличии' : '') +
-         ', дефицита нет.');
+         ', дефицита нет.')) + renderPkbMfgBodyLine(w);
 
   // 1. Сборка по этой работе уже собрана — изготавливать нечего.
   if (w.assembly_built) {
