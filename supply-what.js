@@ -22,9 +22,18 @@
     inactive: null,
     componentFilter: 'all',
     loadSeq: 0,
+    supOverride: loadSupOverride(),
     shippingTimer: null
   };
 
+  // Поставщик, назначенный вручную в таблице «Что закупить». Хранится только в браузере
+  // (localStorage) и уходит в payload черновиков как supplier_id позиции.
+  function loadSupOverride() {
+    try { return JSON.parse(localStorage.getItem('wtb-sup-override') || '{}') || {}; } catch (e) { return {}; }
+  }
+  function saveSupOverride() {
+    try { localStorage.setItem('wtb-sup-override', JSON.stringify(st.supOverride || {})); } catch (e) {}
+  }
   function fmt(n) {
     var x = Number(n || 0);
     if (!isFinite(x)) return '0';
@@ -328,6 +337,16 @@
     return 'ci:' + row.contract_item_id;
   }
   function orderableLine(row, ch) {
+    var l = orderableLineBase(row, ch);
+    var ov = st.supOverride && st.supOverride[l.key];
+    if (ov && ov.id && !l.body_bundle) {
+      l.supplier_id = Number(ov.id);
+      l.supplier_name = ov.name || l.supplier_name;
+      l.supplier_manual = true;
+    }
+    return l;
+  }
+  function orderableLineBase(row, ch) {
     if (ch) {
       return {
         key: lineKey(row, ch),
@@ -403,6 +422,34 @@
     return o;
   }
 
+  function supplierChip(line, editable) {
+    var name = line.supplier_name || (line.supplier_id ? 'Поставщик #' + line.supplier_id : '');
+    if (!editable) return name ? '<span class="wtb-supchip ro" title="' + _esc(name) + '">' + _esc(name) + '</span>' : '<span class="wtb-muted">—</span>';
+    if (!name) return '<button type="button" class="wtb-supchip empty" data-wtb-sup-line="' + _esc(line.key) + '"><i class="ti ti-plus"></i>Выбрать</button>';
+    return '<button type="button" class="wtb-supchip' + (line.supplier_manual ? ' manual' : '') + '" data-wtb-sup-line="' + _esc(line.key) +
+      '" title="' + _esc(name) + (line.supplier_manual ? ' · назначен вручную' : '') + ' — сменить"><span class="nm">' + _esc(name) +
+      '</span><i class="ti ti-pencil"></i></button>';
+  }
+  function assignSupplier(lines) {
+    if (!lines || !lines.length) return;
+    var ids = Array.from(new Set(lines.map(function (l) { return l.supplier_id ? Number(l.supplier_id) : 0; })));
+    var n = lines.length;
+    wtbModal('');
+    openSupplierPicker({
+      title: n > 1 ? 'Назначить поставщика · ' + n + ' поз.' : 'Выбрать поставщика',
+      lead: n > 1 ? 'Выбранный поставщик будет назначен сразу на ' + n + ' отмеченных позиций.' : 'Позиция: ' + (lines[0].name || ''),
+      currentId: ids.length === 1 && ids[0] ? ids[0] : null,
+      backLabel: 'Отмена',
+      onBack: closeWtbModal,
+      onSave: function (rec) {
+        lines.forEach(function (l) { st.supOverride[l.key] = { id: Number(rec.id), name: rec.name || '' }; });
+        saveSupOverride();
+        closeWtbModal();
+        render();
+        if (typeof showToast === 'function') showToast('Поставщик «' + (rec.name || '') + '» назначен: ' + n + ' поз.', 'success');
+      }
+    });
+  }
   function childRow(row, ch, inBundle) {
     var line = orderableLine(row, ch), can = toOrder(ch) > 0, manual = recordedLine(row, ch);
     var box = !inBundle && can ? '<input type="checkbox" aria-label="Выбрать ' + _esc(ch.name) + '" data-wtb-line="' + _esc(line.key) + '"' + (st.selected[line.key] ? ' checked' : '') + '>' : '';
@@ -429,6 +476,7 @@
       (Number(ch.issued_qty) && Number(ch.remaining_need) > 0 ? '<small>Выдано в работу ' + fmt(ch.issued_qty) + ' ' + unit(ch.unit) + '</small>' : '') +
       '</td><td data-label="Нужно">' + fmt(ch.need) + '<small>' + unit(ch.unit) + '</small></td><td data-label="На складе">' + fmt(stockQty) + ' ' + unit(ch.unit) + stockNote +
       '</td><td data-label="В пути" class="wtb-num-wait">' + fmt(ch.in_transit_allocated) + '</td><td data-label="Купить" class="' + (ch.to_buy > 0 ? 'wtb-num-buy' : '') + '">' + fmt(ch.to_buy) +
+      '</td><td class="wtb-sup-cell" data-label="Поставщик">' + supplierChip(line, !inBundle && can) +
       '</td><td class="wtb-actions-cell" data-label="Состояние"><span class="wtb-line-state ' + statusClass(ch.status) + '">' + _esc(lineStatus(row, ch)) + '</span><div class="wtb-line-actions">' + action + draftChips(ch.drafts) + '</div></td></tr>';
   }
 
@@ -782,6 +830,7 @@
       (n ? '<strong>Выбрано ' + n + '</strong>' : '<span class="wtb-muted">Отметьте позиции, чтобы заказать</span>') +
       '<span class="sp"></span>' +
       (n ? '<button type="button" class="btn btn-secondary btn-small" data-wtb-clear>Снять</button>' : '') +
+      (n ? '<button type="button" class="btn btn-secondary btn-small wtb-sup-mass" data-wtb-sup-sel><i class="ti ti-building-store"></i>Назначить поставщика (' + n + ')</button>' : '') +
       '<button type="button" class="btn btn-primary btn-small" data-wtb-order-sel' + (n ? '' : ' disabled') +
       '>Заказать' + (n ? ' выбранные' : '') + '</button></div>';
   }
@@ -796,6 +845,76 @@
     var row = currentItems().filter(function (r) { return (r.id || ('ci:' + r.contract_item_id)) === id; })[0];
     if (!row) return;
     collectOrderable([row]).forEach(function (l) { toggleLine(l.key, on); });
+  }
+  // Общее окно выбора поставщика (черновики, строка таблицы, массовое назначение).
+  // Поля из /api/suppliers: id, name, inn, contact_person, phone, email, is_active.
+  async function openSupplierPicker(o) {
+    var wrap = document.getElementById('wtb-order-modal') || wtbModal('');
+    var modal = wrap.querySelector('.wtb-modal');
+    modal.classList.add('wtb-sup-modal');
+    modal.innerHTML = '<div class="wtb-modal-b wtb-sup-loading">Загружаем поставщиков…</div>';
+    var data;
+    try { data = await apiGet('/api/suppliers'); } catch (e) {
+      if (typeof showToast === 'function') showToast('Не удалось загрузить поставщиков', 'error');
+      if (o.onBack) o.onBack();
+      return;
+    }
+    var suppliers = ((data && (data.suppliers || data.items)) || []).filter(function (s) {
+      return s.is_active !== false && s.is_active !== 0;
+    });
+    var choice = o.currentId != null && o.currentId !== '' ? Number(o.currentId) : null;
+    modal.innerHTML = '<div class="wtb-modal-h wtb-sup-h"><div class="wtb-sup-hicon"><i class="ti ti-building-store"></i></div>' +
+      '<div class="wtb-sup-htext"><h3>' + _esc(o.title || 'Выбрать поставщика') + '</h3>' +
+      '<div class="wtb-modal-lead">' + _esc(o.lead || '') + '</div></div>' +
+      '<button type="button" class="modal-close wtb-sup-x" data-wtb-close aria-label="Закрыть"><i class="ti ti-x"></i></button></div>' +
+      '<div class="wtb-sup-searchbox"><i class="ti ti-search"></i><input type="search" class="wtb-search" id="wtb-sup-q" placeholder="Найти по названию, ИНН, контакту или телефону" autocomplete="off">' +
+      '<button type="button" class="wtb-sup-clear" id="wtb-sup-clear" aria-label="Очистить поиск" hidden><i class="ti ti-x"></i></button></div>' +
+      '<div class="wtb-sup-count" id="wtb-sup-count"></div>' +
+      '<div class="wtb-modal-b"><div id="wtb-sup-list" class="wtb-sup-list" role="listbox"></div></div>' +
+      '<div class="wtb-modal-f wtb-sup-f"><div class="wtb-sup-picked" id="wtb-sup-picked"></div>' +
+      '<button type="button" class="btn btn-secondary" data-wtb-back-prev>' + _esc(o.backLabel || 'Назад') + '</button>' +
+      '<button type="button" class="btn btn-primary" id="wtb-sup-save" disabled><i class="ti ti-check"></i>Назначить</button></div>';
+    function rec() { return suppliers.filter(function (s) { return Number(s.id) === Number(choice); })[0]; }
+    function draw() {
+      var qEl = document.getElementById('wtb-sup-q');
+      var q = (qEl.value || '').trim().toLowerCase();
+      document.getElementById('wtb-sup-clear').hidden = !q;
+      var list = suppliers.filter(function (s) {
+        return [s.name, s.inn, s.contact_person, s.phone, s.email].filter(Boolean).join(' ').toLowerCase().indexOf(q) >= 0;
+      });
+      document.getElementById('wtb-sup-count').textContent = q ? 'Найдено: ' + list.length : 'Всего в справочнике: ' + suppliers.length;
+      document.getElementById('wtb-sup-list').innerHTML = list.map(function (s) {
+        var on = Number(s.id) === Number(choice);
+        var meta = [];
+        if (s.inn) meta.push('<span><i class="ti ti-id"></i>ИНН ' + _esc(s.inn) + '</span>');
+        if (s.contact_person) meta.push('<span><i class="ti ti-user"></i>' + _esc(s.contact_person) + '</span>');
+        if (s.phone) meta.push('<span><i class="ti ti-phone"></i>' + _esc(s.phone) + '</span>');
+        if (s.email) meta.push('<span><i class="ti ti-mail"></i>' + _esc(s.email) + '</span>');
+        return '<button type="button" role="option" aria-selected="' + on + '" class="wtb-supopt' + (on ? ' on' : '') + '" data-wtb-sup-id="' + s.id + '">' +
+          '<span class="wtb-supopt-radio">' + (on ? '<i class="ti ti-check"></i>' : '') + '</span>' +
+          '<span class="wtb-supopt-main"><span class="wtb-supopt-top"><span class="wtb-supopt-name">' + _esc(s.name || '—') + '</span>' +
+          '<span class="wtb-supopt-id" title="Карточка поставщика">#' + s.id + '</span></span>' +
+          (meta.length ? '<span class="wtb-supopt-meta">' + meta.join('') + '</span>' : '') + '</span></button>';
+      }).join('') || '<div class="wtb-sup-empty"><i class="ti ti-search-off"></i><b>Ничего не найдено</b><span>Попробуйте другое название или ИНН</span></div>';
+      document.querySelectorAll('[data-wtb-sup-id]').forEach(function (el) {
+        el.onclick = function () { choice = Number(el.getAttribute('data-wtb-sup-id')); draw(); };
+        el.ondblclick = function () { choice = Number(el.getAttribute('data-wtb-sup-id')); save(); };
+      });
+      var r = rec();
+      document.getElementById('wtb-sup-save').disabled = !r;
+      document.getElementById('wtb-sup-picked').innerHTML = r ? 'Выбран: <b>' + _esc(r.name || '') + '</b>' : '<span>Поставщик не выбран</span>';
+    }
+    function done() { modal.classList.remove('wtb-sup-modal'); }
+    function save() { var r = rec(); if (r && o.onSave) { done(); o.onSave(r); } }
+    var qEl = document.getElementById('wtb-sup-q');
+    qEl.oninput = draw;
+    qEl.onkeydown = function (e) { if (e.key === 'Enter') { e.preventDefault(); save(); } if (e.key === 'Escape' && qEl.value) { e.preventDefault(); e.stopPropagation(); qEl.value = ''; draw(); } };
+    document.getElementById('wtb-sup-clear').onclick = function () { qEl.value = ''; draw(); qEl.focus(); };
+    draw();
+    setTimeout(function () { if (document.getElementById('wtb-sup-q')) qEl.focus(); }, 50);
+    wrap.querySelectorAll('[data-wtb-close]').forEach(function (b) { b.onclick = closeWtbModal; });
+    wrap.querySelector('[data-wtb-back-prev]').onclick = function () { done(); if (o.onBack) o.onBack(); else closeWtbModal(); };
+    document.getElementById('wtb-sup-save').onclick = save;
   }
   function closeWtbModal() {
     var m = document.getElementById('wtb-order-modal');
@@ -985,59 +1104,15 @@
     }
 
     async function pickSupplier(targetItems, currentId, title, p) {
-      var data;
-      try { data = await apiGet('/api/suppliers'); } catch (e) {
-        if (typeof showToast === 'function') showToast('Не удалось загрузить поставщиков', 'error');
-        return;
-      }
-      var suppliers = (data.suppliers || data.items || []).filter(function (s) {
-        return s.is_active !== false && s.is_active !== 0;
+      openSupplierPicker({
+        title: title || 'Выбрать поставщика',
+        lead: 'Поиск по справочнику поставщиков. Разбивка черновиков пойдёт по выбранному.',
+        currentId: currentId,
+        onBack: function () { renderPreview(p); },
+        onSave: function (rec) { applyPicked(rec); }
       });
-      var current = currentId != null && currentId !== '' ? Number(currentId) : null;
-      var choice = current;
-      var html = '<div class="wtb-modal-h"><h3>' + _esc(title || 'Выбрать поставщика') + '</h3>' +
-        '<button type="button" class="modal-close" data-wtb-close><i class="ti ti-x"></i></button></div>' +
-        '<div class="wtb-modal-lead">Поиск по справочнику поставщиков. Разбивка черновиков пойдёт по выбранному.</div>' +
-        '<div class="wtb-modal-b"><input type="search" class="wtb-search" id="wtb-sup-q" placeholder="Найти поставщика по названию или ИНН" autocomplete="off">' +
-        '<div id="wtb-sup-list" class="wtb-sup-list"></div></div>' +
-        '<div class="wtb-modal-f"><button type="button" data-wtb-back-prev>Назад</button>' +
-        '<button type="button" class="btn btn-primary" id="wtb-sup-save"' + (choice ? '' : ' disabled') + '>Назначить</button></div>';
-      var wrap = document.getElementById('wtb-order-modal');
-      wrap.querySelector('.wtb-modal').innerHTML = html;
-      function applyChoice(id) {
-        choice = Number(id);
-        var save = document.getElementById('wtb-sup-save');
-        if (save) save.disabled = !choice;
-        draw();
-      }
-      function draw() {
-        var q = (document.getElementById('wtb-sup-q').value || '').trim().toLowerCase();
-        var list = suppliers.filter(function (s) {
-          return ((s.name || '') + ' ' + (s.inn || '')).toLowerCase().indexOf(q) >= 0;
-        });
-        document.getElementById('wtb-sup-list').innerHTML = list.map(function (s) {
-          var on = Number(s.id) === Number(choice);
-          return '<button type="button" class="wtb-supopt' + (on ? ' on' : '') + '" data-wtb-sup-id="' + s.id + '">' +
-            '<span class="wtb-supopt-name">' + _esc(s.name || '—') + '</span><span class="s">Карточка #' + s.id + '</span>' +
-            (s.inn ? '<span class="s">ИНН ' + _esc(s.inn) + '</span>' : '') +
-            (on ? '<span class="wtb-supopt-check">✓</span>' : '') +
-            '</button>';
-        }).join('') || '<div class="wtb-empty">Поставщики не найдены</div>';
-        document.querySelectorAll('[data-wtb-sup-id]').forEach(function (el) {
-          el.onclick = function () { applyChoice(el.getAttribute('data-wtb-sup-id')); };
-        });
-      }
-      draw();
-      document.getElementById('wtb-sup-q').oninput = draw;
-      setTimeout(function () {
-        var s = document.getElementById('wtb-sup-q');
-        if (s) s.focus();
-      }, 50);
-      wrap.querySelectorAll('[data-wtb-close]').forEach(function (b) { b.onclick = closeWtbModal; });
-      wrap.querySelector('[data-wtb-back-prev]').onclick = function () { renderPreview(p); };
-      document.getElementById('wtb-sup-save').onclick = function () {
-        if (!choice) return;
-        var rec = suppliers.filter(function (s) { return Number(s.id) === Number(choice); })[0] || {};
+      function applyPicked(rec) {
+        var choice = Number(rec.id);
         var name = rec.name || '';
         const removed = (p.groups || []).filter(g => baskets.has(groupKey(g)) && Number(g.supplier_id) !== choice &&
           g.items.every(row => targetItems.some(target => target.key === row.key)));
@@ -1059,7 +1134,7 @@
           removed.forEach(g => baskets.delete(groupKey(g)));
           renderPreview(res.data);
         }).catch(function (e) { if (typeof showToast === 'function') showToast((e && e.message) || String(e), 'error'); });
-      };
+      }
     }
 
     function showCreated(result) {
@@ -1136,6 +1211,14 @@
     if (orderSel) orderSel.addEventListener('click', function () { startOrder(selectedLines()); });
     var clearBtn = root.querySelector('[data-wtb-clear]');
     if (clearBtn) clearBtn.addEventListener('click', function () { st.selected = {}; render(); });
+    var supSel = root.querySelector('[data-wtb-sup-sel]');
+    if (supSel) supSel.addEventListener('click', function () { assignSupplier(selectedLines()); });
+    root.querySelectorAll('[data-wtb-sup-line]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var line = findLine(btn.getAttribute('data-wtb-sup-line'));
+        if (line) assignSupplier([line]);
+      });
+    });
     root.querySelectorAll('[data-wtb-order-one]').forEach(function (btn) {
       btn.addEventListener('click', function () {
         var line = findLine(btn.getAttribute('data-wtb-order-one'));
@@ -1242,7 +1325,7 @@
   }
 
   function componentTable(row, children, inBundle) {
-    return '<table class="wtb-comp"><thead><tr><th></th><th>Комплектующее</th><th>Нужно</th><th>На складе</th><th>В пути</th><th>Купить</th><th>Действие</th></tr></thead><tbody>' + children.map(function (c) { return childRow(row, c, inBundle); }).join('') + '</tbody></table>';
+    return '<table class="wtb-comp"><thead><tr><th></th><th>Комплектующее</th><th>Нужно</th><th>На складе</th><th>В пути</th><th>Купить</th><th>Поставщик</th><th>Действие</th></tr></thead><tbody>' + children.map(function (c) { return childRow(row, c, inBundle); }).join('') + '</tbody></table>';
   }
 
   function productComponents(row) {
