@@ -82,7 +82,13 @@ const out=process.env.WTB_QA_OUTPUT||path.join(root,'docs/previews/supply-311');
   await page.locator('[data-confirm-reserve]').click();
   await page.waitForFunction(()=>!document.getElementById('wtb-order-modal'));
   await page.waitForFunction(()=>!document.querySelector('.wtb-reserve-summary'));
-  assert.match(await product.innerText(),/9 шт\.[\s\S]*Свободно: 5[\s\S]*В резерве изделия: 2/);
+  assert.match(await product.innerText(),/Склад\s*9\s*шт\.[\s\S]*Свободно: 5 · Резерв: 2/);
+  // v2.46.332: одна колонка «Нужно / склад», число и единица не переносятся
+  {const ths=await product.locator('table.wtb-comp th').allInnerTexts();
+   assert.ok(ths.some(t=>/Нужно \/ склад/i.test(t)),'есть колонка Нужно / склад');
+   assert.ok(!ths.some(t=>/^На складе$/i.test(t.trim())),'нет отдельной колонки На складе');
+   const bad=await product.locator('.wtb-ns-row b').evaluateAll(els=>els.filter(e=>e.getClientRects().length>1||e.offsetHeight>22).length);
+   assert.equal(bad,0,'Нужно/Склад в одну строку');}
   await product.locator('[data-wtb-record-one]').click();
   await page.locator('[data-open-invoice-picker]').click();
   await page.locator('[data-picker-query]').fill('запрос без совпадений');
@@ -194,6 +200,12 @@ const out=process.env.WTB_QA_OUTPUT||path.join(root,'docs/previews/supply-311');
    for(const k of keys){const ch=page.locator('[data-wtb-sup-line="'+k+'"]').first(); assert.match(await ch.innerText(),/Другой/); assert.match(await ch.getAttribute('class'),/manual/);}
    assert.ok(Math.abs(await page.evaluate(()=>scrollY)-y1)<5,'массовое: прокрутка сохранена');
    await autoRefresh(); await inContract('автообновление после массового');
+   // v2.46.332: панель «Выбрано N» видна внизу экрана при прокрутке длинного списка
+   {const H=await page.evaluate(()=>document.documentElement.scrollHeight-innerHeight); assert.ok(H>1500,'длинная страница');
+    for(const y of [0,Math.round(H/2),H]){await page.evaluate(v=>window.scrollTo(0,v),y);await page.waitForTimeout(50);
+     const r=await page.evaluate(()=>{const b=document.querySelector('.wtb-orderbar.on').getBoundingClientRect();return {t:b.top,b:b.bottom,h:innerHeight,w:b.width};});
+     assert.ok(r.b<=r.h&&r.t>=0&&r.t>r.h-120&&r.w>300,'sticky-панель видна при scrollY='+y+' '+JSON.stringify(r));}
+    console.log('sticky bar visible at top/middle/bottom: ok');}
    await page.evaluate(()=>{document.querySelector('main').style.paddingBottom='';window.scrollTo(0,0);});
    await page.locator('[data-wtb-clear]').click().catch(()=>{});
    await page.locator('[data-wtb-view="landing"]').first().click();
