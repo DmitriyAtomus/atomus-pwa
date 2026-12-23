@@ -22,18 +22,13 @@
     inactive: null,
     componentFilter: 'all',
     loadSeq: 0,
-    supOverride: loadSupOverride(),
     shippingTimer: null
   };
 
-  // Поставщик, назначенный вручную в таблице «Что закупить». Хранится только в браузере
-  // (localStorage) и уходит в payload черновиков как supplier_id позиции.
-  function loadSupOverride() {
-    try { return JSON.parse(localStorage.getItem('wtb-sup-override') || '{}') || {}; } catch (e) { return {}; }
-  }
-  function saveSupOverride() {
-    try { localStorage.setItem('wtb-sup-override', JSON.stringify(st.supOverride || {})); } catch (e) {}
-  }
+  // Поставщик, назначенный вручную в «Что закупить», хранится в БД CRM
+  // (POST /api/supply/what-to-buy/supplier) и приходит с сервера как supplier_manual.
+  // Старый браузерный костыль больше не используется — чистим его ключ.
+  try { localStorage.removeItem('wtb-sup-override'); } catch (e) {}
   function fmt(n) {
     var x = Number(n || 0);
     if (!isFinite(x)) return '0';
@@ -338,12 +333,8 @@
   }
   function orderableLine(row, ch) {
     var l = orderableLineBase(row, ch);
-    var ov = st.supOverride && st.supOverride[l.key];
-    if (ov && ov.id && !l.body_bundle) {
-      l.supplier_id = Number(ov.id);
-      l.supplier_name = ov.name || l.supplier_name;
-      l.supplier_manual = true;
-    }
+    var src = ch || row;
+    l.supplier_manual = !l.body_bundle && !!(src && src.supplier_manual);
     return l;
   }
   function orderableLineBase(row, ch) {
@@ -441,12 +432,21 @@
       currentId: ids.length === 1 && ids[0] ? ids[0] : null,
       backLabel: 'Отмена',
       onBack: closeWtbModal,
-      onSave: function (rec) {
-        lines.forEach(function (l) { st.supOverride[l.key] = { id: Number(rec.id), name: rec.name || '' }; });
-        saveSupOverride();
+      onSave: async function (rec) {
+        var res;
+        try {
+          res = successfulPost(await apiPost('/api/supply/what-to-buy/supplier', {
+            supplier_id: Number(rec.id),
+            items: lines.map(function (l) { return { key: l.key, contract_item_id: l.contract_item_id, component_id: l.component_id || null }; })
+          }));
+        } catch (e) {
+          if (typeof showToast === 'function') showToast('Поставщик не сохранён: ' + ((e && e.message) || 'сервер недоступен'), 'error');
+          throw e;
+        }
         closeWtbModal();
-        render();
-        if (typeof showToast === 'function') showToast('Поставщик «' + (rec.name || '') + '» назначен: ' + n + ' поз.', 'success');
+        try { await refreshCurrent(); } catch (e) { render(); }
+        var cnt = (res && res.updated) || n;
+        if (typeof showToast === 'function') showToast('Поставщик «' + ((res && res.supplier_name) || rec.name || '') + '» сохранён: ' + cnt + ' поз.', 'success');
       }
     });
   }
@@ -905,7 +905,24 @@
       document.getElementById('wtb-sup-picked').innerHTML = r ? 'Выбран: <b>' + _esc(r.name || '') + '</b>' : '<span>Поставщик не выбран</span>';
     }
     function done() { modal.classList.remove('wtb-sup-modal'); }
-    function save() { var r = rec(); if (r && o.onSave) { done(); o.onSave(r); } }
+    var saving = false;
+    function save() {
+      var r = rec();
+      if (!r || !o.onSave || saving) return;
+      var btn = document.getElementById('wtb-sup-save');
+      var result;
+      try { result = o.onSave(r); } catch (e) { return; }
+      if (!result || typeof result.then !== 'function') { done(); return; }
+      saving = true;
+      var html = btn ? btn.innerHTML : '';
+      if (btn) { btn.disabled = true; btn.innerHTML = '<i class="ti ti-loader-2"></i>Сохраняем…'; }
+      modal.classList.add('wtb-sup-saving');
+      result.then(function () { saving = false; done(); }, function () {
+        saving = false;
+        modal.classList.remove('wtb-sup-saving');
+        if (btn && document.body.contains(btn)) { btn.innerHTML = html; btn.disabled = !rec(); }
+      });
+    }
     var qEl = document.getElementById('wtb-sup-q');
     qEl.oninput = draw;
     qEl.onkeydown = function (e) { if (e.key === 'Enter') { e.preventDefault(); save(); } if (e.key === 'Escape' && qEl.value) { e.preventDefault(); e.stopPropagation(); qEl.value = ''; draw(); } };

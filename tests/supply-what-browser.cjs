@@ -48,6 +48,12 @@ const out=process.env.WTB_QA_OUTPUT||path.join(root,'docs/previews/supply-311');
      if(body.dry_run===false)items.forEach(item=>{const c=row.children.find(c=>c.component_id===item.component_id);c.reserved_qty+=item.qty;c.stock_available_to_reserve=0;});
      return {ok:true,data:{ok:true,items,items_count:items.length}};
     }
+    if(url.endsWith('/what-to-buy/supplier')){
+     if(window.failSupplier)return {ok:false,data:{error:'validation',message:'Поставщик неактивен'}};
+     const sup={152:'УТМ',153:'Другой'}[body.supplier_id];
+     body.items.forEach(item=>{const r=rows.find(r=>r.contract_item_id===item.contract_item_id);const t=item.component_id?(r.children||[]).find(c=>c.component_id===item.component_id):r;Object.assign(t,{supplier_id:body.supplier_id,supplier_name:sup,supplier_manual:true});});
+     return {ok:true,data:{ok:true,updated:body.items.length,supplier_id:body.supplier_id,supplier_name:sup,keys:body.items.map(i=>i.key)}};
+    }
     if(url.endsWith('/ordered')){
      if(body.dry_run)return {ok:true,data:{can_create:!!body.supplier_id,existing_orders:window.forceExisting&&!body.invoice_order_id?[{id:99,order_label:'ORD-99',status:'sent'}]:[]}};
      body.items.forEach(item=>{const c=rows.find(r=>r.contract_item_id===item.contract_item_id).children.find(c=>c.component_id===item.component_id);c.to_buy-=item.qty;c.to_order=c.to_buy;c.in_transit_allocated+=item.qty;});
@@ -131,6 +137,26 @@ const out=process.env.WTB_QA_OUTPUT||path.join(root,'docs/previews/supply-311');
   await page.locator('[data-wtb-destination="20:201"]').click();
   await page.locator('[data-wtb-open="ci:201"] .wtb-bodyc').waitFor({state:'visible'});
   assert.match(await page.locator('.wtb-contract-heading').innerText(),/26ТД/);
+  // Назначение поставщика сохраняется на сервере, а не в localStorage
+  const chip=page.locator('[data-wtb-sup-line]').first();
+  const supKey=await chip.getAttribute('data-wtb-sup-line');
+  await page.evaluate(()=>{window.failSupplier=true;});
+  await chip.click();
+  await page.locator('[data-wtb-sup-id="153"]').click();
+  await page.locator('#wtb-sup-save').click();
+  await page.waitForFunction(()=>{const b=document.getElementById('wtb-sup-save');return b&&!b.disabled&&!/Сохраняем/.test(b.textContent);});
+  assert.ok(await page.locator('#wtb-sup-save').isVisible(),'на ошибке окно не закрывается');
+  await page.evaluate(()=>{window.failSupplier=false;});
+  await page.locator('#wtb-sup-save').click();
+  await page.locator('#wtb-sup-save').waitFor({state:'detached'});
+  const supCalls=(await page.evaluate(()=>calls)).filter(c=>c.url==='/api/supply/what-to-buy/supplier');
+  assert.equal(supCalls.length,2);
+  assert.equal(supCalls[1].body.supplier_id,153);
+  assert.deepEqual(supCalls[1].body.items.map(i=>i.key),[supKey]);
+  const saved=page.locator('[data-wtb-sup-line="'+supKey+'"]').first();
+  assert.match(await saved.innerText(),/Другой/);
+  assert.match(await saved.getAttribute('class'),/manual/);
+  assert.equal(await page.evaluate(()=>localStorage.getItem('wtb-sup-override')),null);
   await page.locator('[data-wtb-filter="buy"]').click();
   assert.equal(await page.locator('[data-wtb-filter="buy"]').getAttribute('aria-pressed'),'true');
   await page.locator('[data-wtb-filter="all"]').click();
