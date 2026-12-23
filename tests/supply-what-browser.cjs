@@ -157,6 +157,49 @@ const out=process.env.WTB_QA_OUTPUT||path.join(root,'docs/previews/supply-311');
   assert.match(await saved.innerText(),/Другой/);
   assert.match(await saved.getAttribute('class'),/manual/);
   assert.equal(await page.evaluate(()=>localStorage.getItem('wtb-sup-override')),null);
+  // v2.46.331 регрессия: после сохранения поставщика (одиночно и массово) и последующего
+  // автообновления экрана (loadSupplyShopping → wtbTryLoad) остаёмся в том же договоре,
+  // раскрытое изделие раскрыто, чипы обновлены, прокрутка не сброшена.
+  {
+   await page.locator('[data-wtb-view="landing"]').first().click();
+   await page.locator('[data-wtb-contract="18"]').first().click();
+   await page.locator('[data-wtb-open="ci:154"] .wtb-heading-toggle').waitFor();
+   if(await page.locator('[data-wtb-open="ci:154"] .wtb-heading-toggle').getAttribute('aria-expanded')!=='true')await page.locator('[data-wtb-open="ci:154"] .wtb-heading-toggle').click();
+   await page.evaluate(()=>{document.querySelector('main').style.paddingBottom='3000px';});
+   const inContract=async(msg)=>{
+    assert.equal(await page.locator('.wtb-h2', {hasText:'Выберите договор'}).count(),0,msg+': не выкинуло на «Выберите договор»');
+    assert.match(await page.locator('.wtb-contract-heading h2').innerText(),/25ТД\/10\.26/,msg+': открыт тот же договор 18');
+    assert.ok(await page.locator('[data-wtb-open="ci:154"]').count()>0,msg+': изделие на месте');
+    assert.equal(await page.locator('[data-wtb-open="ci:154"] .wtb-heading-toggle').getAttribute('aria-expanded'),'true',msg+': изделие осталось раскрытым');
+   };
+   const autoRefresh=async()=>{await page.evaluate(()=>wtbTryLoad(document.getElementById('supply')));};
+   await page.evaluate(()=>window.scrollTo(0,400)); const y0=await page.evaluate(()=>scrollY); assert.ok(y0>=300,'страница прокручена');
+   // одиночное
+   const c1=page.locator('[data-wtb-sup-line]').first(); const k1=await c1.getAttribute('data-wtb-sup-line');
+   await c1.click(); await page.locator('[data-wtb-sup-id="152"]').click(); await page.locator('#wtb-sup-save').click();
+   await page.locator('#wtb-sup-save').waitFor({state:'detached'});
+   await inContract('одиночное'); assert.match(await page.locator('[data-wtb-sup-line="'+k1+'"]').first().innerText(),/УТМ/);
+   assert.ok(Math.abs(await page.evaluate(()=>scrollY)-y0)<5,'одиночное: прокрутка сохранена');
+   await autoRefresh(); await inContract('автообновление после одиночного');
+   assert.ok(Math.abs(await page.evaluate(()=>scrollY)-y0)<5,'автообновление: прокрутка сохранена');
+   // массовое
+   const boxes=page.locator('[data-wtb-open="ci:154"] input[data-wtb-line]'); const nb=await boxes.count(); assert.ok(nb>=1,'есть чекбоксы');
+   const keys=[]; for(let i=0;i<nb;i++){await boxes.nth(i).check(); keys.push(await page.locator('[data-wtb-open="ci:154"] input[data-wtb-line]').nth(i).getAttribute('data-wtb-line'));}
+   await page.evaluate(()=>window.scrollTo(0,400)); const y1=await page.evaluate(()=>scrollY);
+   await page.locator('[data-wtb-sup-sel]').click(); await page.locator('[data-wtb-sup-id="153"]').click(); await page.locator('#wtb-sup-save').click();
+   await page.locator('#wtb-sup-save').waitFor({state:'detached'});
+   const last=(await page.evaluate(()=>calls)).filter(c=>c.url==='/api/supply/what-to-buy/supplier').pop();
+   assert.equal(last.body.supplier_id,153); assert.equal(last.body.items.length,keys.length);
+   await inContract('массовое');
+   for(const k of keys){const ch=page.locator('[data-wtb-sup-line="'+k+'"]').first(); assert.match(await ch.innerText(),/Другой/); assert.match(await ch.getAttribute('class'),/manual/);}
+   assert.ok(Math.abs(await page.evaluate(()=>scrollY)-y1)<5,'массовое: прокрутка сохранена');
+   await autoRefresh(); await inContract('автообновление после массового');
+   await page.evaluate(()=>{document.querySelector('main').style.paddingBottom='';window.scrollTo(0,0);});
+   await page.locator('[data-wtb-clear]').click().catch(()=>{});
+   await page.locator('[data-wtb-view="landing"]').first().click();
+   await page.locator('[data-wtb-contract="20"]').first().click();
+   await page.locator('.wtb-contract-heading h2',{hasText:'26ТД'}).waitFor();
+  }
   await page.locator('[data-wtb-filter="buy"]').click();
   assert.equal(await page.locator('[data-wtb-filter="buy"]').getAttribute('aria-pressed'),'true');
   await page.locator('[data-wtb-filter="all"]').click();
