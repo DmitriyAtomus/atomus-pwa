@@ -176,6 +176,13 @@
   window.wtbTryLoad = async function (container) {
     if (isDisabled()) return false;
     if (!container) return false;
+    // v2.46.331: повторный вызов (фоновое автообновление /api/changes раз в 30 с,
+    // loadSupplyShopping() после действий) не должен выкидывать на «Выберите договор»:
+    // если экран уже открыт в этом же контейнере — тихо обновляем текущий вид,
+    // сохраняя договор/вкладку, раскрытые изделия, отметки и прокрутку.
+    if (st.container === container && st.view && st.view !== 'landing' && container.querySelector('.wtb-root')) {
+      try { await refreshCurrent(); return true; } catch (e) { /* упали — штатная загрузка ниже */ }
+    }
     try {
       st.container = container;
       st.componentFilter = 'all';
@@ -444,7 +451,7 @@
           throw e;
         }
         closeWtbModal();
-        try { await refreshCurrent(); } catch (e) { render(); }
+        try { await refreshCurrent(); } catch (e) { var sn = scrollSnapshot(); render(); restoreScroll(sn); }
         var cnt = (res && res.updated) || n;
         if (typeof showToast === 'function') showToast('Поставщик «' + ((res && res.supplier_name) || rec.name || '') + '» сохранён: ' + cnt + ' поз.', 'success');
       }
@@ -1424,11 +1431,35 @@
     else if (st.container) st.container.insertAdjacentHTML('afterbegin', '<div class="wtb-action-error" role="alert">' + _esc(message) + '</div>');
   }
 
+  function scrollSnapshot() {
+    var snaps = [{ el: null, top: window.scrollY || 0 }];
+    var n = st.container && st.container.parentElement;
+    while (n && n !== document.body && n !== document.documentElement) {
+      if (n.scrollHeight > n.clientHeight && n.scrollTop > 0) snaps.push({ el: n, top: n.scrollTop });
+      n = n.parentElement;
+    }
+    if (st.container && st.container.scrollTop > 0) snaps.push({ el: st.container, top: st.container.scrollTop });
+    return snaps;
+  }
+  function restoreScroll(snaps) {
+    snaps.forEach(function (s) {
+      if (s.el) s.el.scrollTop = s.top;
+      else try { window.scrollTo({ top: s.top, behavior: 'instant' }); } catch (e) { window.scrollTo(0, s.top); }
+    });
+  }
   async function refreshCurrent() {
-    st.landing = await wtbGet();
-    if (st.contractId) st.tree = await wtbGet({ contract_id: st.contractId });
-    else if (st.view === 'list' || st.view === 'products' || st.view === 'suppliers') st.tree = await wtbGet({ view: 'products' });
+    var view = st.view, contractId = st.contractId, seq = st.loadSeq;
+    var snaps = scrollSnapshot();
+    var landing = await wtbGet(), tree = null;
+    if (contractId) tree = await wtbGet({ contract_id: contractId });
+    else if (view === 'list' || view === 'products' || view === 'suppliers') tree = await wtbGet({ view: 'products' });
+    // Пока грузили, человек мог уйти на другой договор/вкладку — не затираем его выбор.
+    if (seq !== st.loadSeq || view !== st.view || contractId !== st.contractId) return;
+    st.landing = landing;
+    if (tree) st.tree = tree;
     render();
+    restoreScroll(snaps);
+    requestAnimationFrame(function () { restoreScroll(snaps); });
   }
 
   function successfulPost(response) {

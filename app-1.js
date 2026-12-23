@@ -231,7 +231,7 @@ function _sentryUiSpan(op, name, fn) {
 
 
 // Версия приложения — обновляется при каждом релизе вместе с CACHE_VERSION в sw.js
-const APP_VERSION = "v2.46.330";
+const APP_VERSION = "v2.46.331";
 const APP_VERSION_DATE = "23.12.2026";
 
 // ============ ЭТАП 29: ПРОВЕРКА ПРАВ ============
@@ -6698,6 +6698,8 @@ function _userIsBusy() {
   try {
     // Открыта модалка (.modal-overlay.visible — см. app.css)
     if (document.querySelector('.modal-overlay.visible')) return true;
+    // v2.46.331: модалки «Что закупить» (выбор поставщика, заказ) — не .modal-overlay
+    if (document.getElementById('wtb-order-modal')) return true;
     // Курсор в поле ввода
     const ae = document.activeElement;
     if (ae) {
