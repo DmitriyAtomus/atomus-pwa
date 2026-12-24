@@ -22,7 +22,10 @@
     inactive: null,
     componentFilter: 'all',
     loadSeq: 0,
-    shippingTimer: null
+    refreshSeq: 0,
+    shippingTimer: null,
+    // «По поставщикам»: переживает переключение вида и фоновое обновление
+    sup: { contractId: '', q: '', open: {}, found: {}, sel: {}, details: false }
   };
 
   // Поставщик, назначенный вручную в «Что закупить», хранится в БД CRM
@@ -181,7 +184,11 @@
     // если экран уже открыт в этом же контейнере — тихо обновляем текущий вид,
     // сохраняя договор/вкладку, раскрытые изделия, отметки и прокрутку.
     if (st.container === container && st.view && st.view !== 'landing' && container.querySelector('.wtb-root')) {
-      try { await refreshCurrent(); return true; } catch (e) { /* упали — штатная загрузка ниже */ }
+      try { await refreshCurrent(); return true; } catch (e) {
+        // сеть моргнула в фоне: свод с отметками остаётся на экране до следующей попытки
+        if (st.view === 'suppliers' && container.querySelector('.wsp-root')) return true;
+        /* иначе — штатная загрузка ниже */
+      }
     }
     try {
       st.container = container;
@@ -214,8 +221,19 @@
   }
 
   async function setView(view) {
-    var seq = ++st.loadSeq;
+    var seq = ++st.loadSeq, before = { view: st.view, contractId: st.contractId };
+    var busy = st.container && st.container.querySelector('.wtb-root');
+    if (busy && busy.classList) busy.classList.add('wtb-loading');
     st.view = view; st.q = ''; st.componentFilter = 'all';
+    try { await loadView(view); } catch (e) {
+      if (seq !== st.loadSeq) return;
+      st.view = before.view; st.contractId = before.contractId; // прежний экран остаётся рабочим
+      if (busy && busy.classList) busy.classList.remove('wtb-loading');
+      throw e;
+    }
+    if (seq === st.loadSeq) render();
+  }
+  async function loadView(view) {
     if (view === 'landing') {
       st.contractId = null; st.landing = await wtbGet();
     } else if (view === 'list' || view === 'products' || view === 'suppliers') {
@@ -228,7 +246,6 @@
     } else if (st.contractId) {
       st.tree = await wtbGet({ contract_id: st.contractId });
     }
-    if (seq === st.loadSeq) render();
   }
 
   function setSub(text) {
@@ -240,16 +257,16 @@
     if (el) el.textContent = n;
   }
 
-  function toolbar(active) {
-    var main = [['landing', 'По договору'], ['list', 'Общая закупка']];
-    var more = [['products', 'Все изделия'], ['suppliers', 'По поставщикам'], ['in_transit', 'Заказы в пути'], ['inactive_bom', 'Ошибки состава']];
+  function toolbar(active, controls) {
+    var main = [['landing', 'По договорам'], ['suppliers', 'По поставщикам']];
+    var more = [['list', 'Общая закупка'], ['products', 'Все изделия'], ['in_transit', 'Заказы в пути'], ['inactive_bom', 'Ошибки состава']];
     function button(b) {
       var on = b[0] === active || b[0] === 'landing' && active === 'contract';
       return '<button type="button" class="' + (on ? 'on' : '') + '" data-wtb-view="' + b[0] + '" aria-pressed="' + on + '">' + b[1] + '</button>';
     }
     return '<div class="wtb-toolbar"><div class="wtb-seg">' + main.map(button).join('') + '</div>' +
       '<details class="wtb-more"><summary>Ещё</summary><div class="wtb-more-menu">' + more.map(button).join('') + '</div></details>' +
-      '<input class="wtb-search" type="search" aria-label="Поиск по изделиям и комплектующим" placeholder="Изделие или комплектующее…" value="' + _esc(st.q) + '" data-wtb-search></div>';
+      (controls ? controls + '<!--badges--></div>' : '<input class="wtb-search" type="search" aria-label="Поиск по изделиям и комплектующим" placeholder="Изделие или комплектующее…" value="' + _esc(st.q) + '" data-wtb-search></div>');
   }
 
   function matchQ(text) {
@@ -428,7 +445,7 @@
       '" title="' + _esc(name) + (line.supplier_manual ? ' · назначен вручную' : '') + ' — сменить"><span class="nm">' + _esc(name) +
       '</span><i class="ti ti-pencil"></i></button>';
   }
-  function assignSupplier(lines) {
+  function assignSupplier(lines, onSaved) {
     if (!lines || !lines.length) return;
     var ids = Array.from(new Set(lines.map(function (l) { return l.supplier_id ? Number(l.supplier_id) : 0; })));
     var n = lines.length;
@@ -451,6 +468,7 @@
           throw e;
         }
         closeWtbModal();
+        if (onSaved) onSaved();
         try { await refreshCurrent(); } catch (e) { var sn = scrollSnapshot(); render(); restoreScroll(sn); }
         var cnt = (res && res.updated) || n;
         if (typeof showToast === 'function') showToast('Поставщик «' + ((res && res.supplier_name) || rec.name || '') + '» сохранён: ' + cnt + ' поз.', 'success');
@@ -614,85 +632,374 @@
     return html + '</div>';
   }
 
-  function collectLines(items) {
-    var lines = [];
-    (items || []).forEach(function (row) {
-      if (row.children && row.children.length) {
-        row.children.forEach(function (ch) {
-          lines.push({
-            product: row.name,
-            contract: row.contract_number,
-            contract_id: row.contract_id,
-            name: ch.name,
-            sku: ch.sku,
-            unit: ch.unit,
-            need: ch.need,
-            stock: ch.stock_allocated,
-            in_transit: ch.in_transit_allocated,
-            to_buy: ch.to_buy,
-            status: ch.status,
-            supplier: ch.supplier_name || 'Без поставщика',
-            flags: ch.flags,
-            in_stock_not_reserved: ch.in_stock_not_reserved,
-            share: ch.share
-          });
-        });
-      } else {
-        lines.push({
-          product: row.name,
-          contract: row.contract_number,
-          contract_id: row.contract_id,
-          name: row.name,
-          sku: row.model_article,
-          unit: row.unit,
-          need: row.direct_need || row.qty,
-          stock: row.stock_qty,
-          in_transit: row.in_transit_qty,
-          to_buy: row.to_buy_qty,
-          status: row.status,
-          supplier: row.supplier_name || 'Без поставщика',
-          flags: [],
-          in_stock_not_reserved: false,
-          share: []
-        });
-      }
-    });
-    return lines.filter(function (l) {
-      return matchQ([l.name, l.product, l.contract, l.sku, l.supplier].join(' '));
+  // ===== v2.46.333: «По поставщикам» — свод к закупке по всем договорам =====
+  // Источник — один запрос ?view=products (все активные договоры сразу). Отметки
+  // хранятся по исходным строкам ci:<изделие>:c:<комплектующее>, а не по сводной:
+  // если фоном пришла новая потребность, она не попадёт в заказ незаметно.
+  function supItems() {
+    return ((st.tree && st.tree.items) || []).filter(function (row) {
+      return !row.historical && (!st.sup.contractId || Number(row.contract_id) === Number(st.sup.contractId));
     });
   }
-
-  function renderSuppliers() {
-    var payload = st.contractId ? st.tree : (st.tree || st.landing);
-    var lines = collectLines(payload && payload.items);
-    var groups = {};
-    lines.forEach(function (l) {
-      (groups[l.supplier] = groups[l.supplier] || []).push(l);
-    });
-    setCounter(lines.filter(function (l) { return l.to_buy > 0; }).length);
-    setSub('Комплектующие, сгруппированные по поставщику.');
-    var html = '<div class="wtb-root">' + toolbar('suppliers');
-    Object.keys(groups).sort().forEach(function (sup) {
-      var gl = groups[sup];
-      var buy = gl.reduce(function (s, l) { return s + (Number(l.to_buy) || 0); }, 0);
-      html += '<div class="wtb-supg"><div class="gh"><b>' + _esc(sup) + '</b><span class="sp"></span>' +
-        (buy ? '<span class="wtb-pill buy">докупить ' + fmt(buy) + '</span>' : '') + '</div>' +
-        '<table class="wtb-comp"><thead><tr><th></th><th>Позиция</th><th>Нужно</th><th>Склад</th><th>В пути</th><th>Докупить</th><th>Статус</th></tr></thead><tbody>';
-      gl.forEach(function (l) {
-        html += '<tr><td></td><td class="nm">' + _esc(l.name) +
-          '<small>' + _esc(l.product || '') +
-          (l.contract ? ' · ' + _esc(l.contract) : '') + '</small>' +
-          (l.in_stock_not_reserved ? '<span class="wtb-pill mark">на складе, не зарезервировано</span>' : '') +
-          '</td><td>' + fmt(l.need) + '</td><td>' + fmt(l.stock) + '</td>' +
-          '<td class="wtb-num-wait">' + fmt(l.in_transit) + '</td>' +
-          '<td class="' + (l.to_buy > 0 ? 'wtb-num-buy' : 'wtb-num-ok') + '">' + fmt(l.to_buy) + '</td>' +
-          '<td>' + _esc(statusLabel(l.status)) + '</td></tr>';
+  function supContracts() {
+    return ((st.tree && st.tree.contracts) || (st.landing && st.landing.contracts) || []);
+  }
+  function contractFull(number) {
+    return String(number || '').replace(/^\s*договор\s*/i, '').replace(/^\s*№\s*/, '').trim() || 'Без номера';
+  }
+  // «27АГ/12.26» → «27АГ»; если так совпали два договора — оставляем полный номер.
+  function contractShortMap(rows) {
+    var seen = {}, out = {};
+    rows.forEach(function (row) { seen[row.contract_id] = contractFull(row.contract_number); });
+    var count = {};
+    Object.keys(seen).forEach(function (id) { var s = seen[id].split('/')[0].trim(); count[s] = (count[s] || 0) + 1; });
+    Object.keys(seen).forEach(function (id) { var s = seen[id].split('/')[0].trim(); out[id] = s && count[s] === 1 ? s : seen[id]; });
+    return out;
+  }
+  function productShort(row) {
+    return productName(row).replace(/^щит управления\s+(?=[ЩШ]У)/i, '').replace(/^щит управления\s+/i, 'ЩУ ');
+  }
+  function sumByUnit(list) {
+    var units = {};
+    list.forEach(function (x) { var u = x.unit || 'шт.'; units[u] = (units[u] || 0) + Number(x.qty || 0); });
+    return Object.keys(units).map(function (u) { return fmt(units[u]) + ' ' + u; }).join(' + ');
+  }
+  function supplierGroups() {
+    var rows = supItems(), shorts = contractShortMap((st.tree && st.tree.items) || []), groups = {};
+    rows.forEach(function (row) {
+      (row.children && row.children.length ? row.children : [null]).forEach(function (c) {
+        var buy = Number(c ? c.to_buy : row.to_buy_qty) || 0;
+        if (buy <= 0 || (c && c.inactive)) return;
+        var line = orderableLine(row, c), bundle = line.body_bundle;
+        var sid = Number(line.supplier_id) || 0, gkey = sid ? 's' + sid : 'none';
+        var group = groups[gkey] || (groups[gkey] = { key: gkey, id: sid || null, name: sid ? (line.supplier_name || 'Поставщик #' + sid) : 'Без поставщика', byKey: {}, rows: [] });
+        // Корпус, как и в договоре, закупается целиком, а не отдельными деталями.
+        var rkey = bundle ? 'body:' + bundle.id : c && c.component_id ? 'c:' + c.component_id + ':' + (line.unit || '') : 'item:' + row.contract_item_id;
+        var out = group.byKey[rkey];
+        if (!out) {
+          out = group.byKey[rkey] = { id: gkey + '|' + rkey, bundle: bundle || null, unit: bundle ? 'дет.' : (line.unit || 'шт.'),
+            name: bundle ? 'Корпус ' + (bundle.designation || bundle.name) : (line.name || '—'), sku: bundle ? '' : String((c ? c.sku : row.model_article) || ''),
+            buy: 0, need: 0, stock: 0, transit: 0, sources: [], locked: !!bundle && !sid };
+          group.rows.push(out);
+        }
+        out.buy += buy;
+        out.need += Number(c ? c.need : row.direct_need || row.qty) || 0;
+        out.stock += Number(c ? c.stock_allocated : row.stock_qty) || 0;
+        out.transit += Number(c ? c.in_transit_allocated : row.in_transit_qty) || 0;
+        out.sources.push({ key: line.key, row: row, child: c, line: line, buy: buy, unit: line.unit || 'шт.',
+          contract: shorts[row.contract_id], product: productShort(row) });
       });
-      html += '</tbody></table></div>';
     });
-    if (!lines.length) html += '<div class="wtb-empty">Нет позиций</div>';
-    html += '</div>';
-    return html;
+    var q = st.sup.q.trim().toLowerCase();
+    var list = Object.keys(groups).map(function (k) { return groups[k]; }).filter(function (g) {
+      if (q && g.name.toLowerCase().indexOf(q) < 0) {
+        g.rows = g.rows.filter(function (r) { return (r.name + ' ' + r.sku).toLowerCase().indexOf(q) >= 0; });
+        g.byRow = true;
+      }
+      g.rows.sort(function (a, b) { return a.name.localeCompare(b.name, 'ru'); });
+      return g.rows.length;
+    }).sort(function (a, b) { return a.name.localeCompare(b.name, 'ru'); });
+    return { groups: list.filter(function (g) { return g.id; }), none: list.filter(function (g) { return !g.id; })[0] || null };
+  }
+  function pickedSources(row) {
+    return row.locked ? [] : row.sources.filter(function (s) { return st.sup.sel[s.key]; });
+  }
+  function pickedRows(group) {
+    return group.rows.map(function (row) { return { row: row, sources: pickedSources(row) }; })
+      .filter(function (p) { return p.sources.length; });
+  }
+  function pickedTotal(picked) {
+    return sumByUnit(picked.flatMap(function (p) { return p.sources.map(function (s) { return { unit: p.row.unit, qty: s.buy }; }); }));
+  }
+  // Теги «27АГ · ЩУ Ш1 — 74 шт.»: одна таблетка на изделие договора.
+  function sourceTags(sources, unitName) {
+    var tags = {}, order = [], labels = {};
+    sources.forEach(function (s) {
+      var id = s.row.contract_item_id;
+      if (!tags[id]) { tags[id] = { s: s, qty: 0 }; order.push(id); var l = s.contract + ' · ' + s.product; labels[l] = (labels[l] || 0) + 1; }
+      tags[id].qty += s.buy;
+    });
+    return order.map(function (id) {
+      var t = tags[id], label = t.s.contract + ' · ' + t.s.product;
+      if (labels[label] > 1) label += ' (поз. ' + (t.s.row.position_no || t.s.row.contract_item_id) + ')';
+      return { label: label, qty: fmt(t.qty) + ' ' + (unitName || t.s.unit), row: t.s.row };
+    });
+  }
+  // «27АГ/12.26 · Ш1 + Ш2»
+  function originText(rows) {
+    var contracts = {}, order = [];
+    rows.forEach(function (r) { r.sources.forEach(function (s) {
+      var id = s.row.contract_id;
+      if (!contracts[id]) { contracts[id] = { number: contractFull(s.row.contract_number), products: [] }; order.push(id); }
+      var name = s.product.replace(/^[ЩШ]У\s+/i, '');
+      if (contracts[id].products.indexOf(name) < 0) contracts[id].products.push(name);
+    }); });
+    return order.map(function (id) { return contracts[id].number + ' · ' + contracts[id].products.join(' + '); }).join('; ');
+  }
+  function supOpen(group) {
+    // Найденные детали показываем сразу, даже если карточка была свёрнута до поиска.
+    return group.byRow ? st.sup.found[group.key] !== false : !!st.sup.open[group.key];
+  }
+  function setSupOpen(key, value) { st.sup.open[key] = value; st.sup.found[key] = value; }
+  function supplierRow(row, none) {
+    var picked = pickedSources(row).length, all = picked === row.sources.length && picked > 0;
+    var drafts = {};
+    row.sources.forEach(function (s) { (s.line.drafts || []).forEach(function (d) { drafts[d.order_id || d.order_label] = d; }); });
+    var last = none
+      ? '<td data-label="Поставщик">' + (row.locked
+          ? '<span class="wsp-muted">УТМ не найден в справочнике поставщиков</span>'
+          : '<button type="button" class="wtb-supchip empty" data-wsp-assign-row="' + _esc(row.id) + '"><i class="ti ti-plus"></i>Выбрать</button>') + '</td>'
+      : '<td data-label="Статус"><span class="wsp-state">Нужно купить</span>' + draftChips(Object.keys(drafts).map(function (k) { return drafts[k]; })) + '</td>';
+    return '<tr' + (picked ? ' class="on"' : '') + '><td class="wsp-check"><input type="checkbox" aria-label="Выбрать ' + _esc(row.name) + '" data-wsp-row="' + _esc(row.id) + '"' +
+      (all ? ' checked' : '') + (picked && !all ? ' data-part="1"' : '') + (row.locked ? ' disabled' : '') + '></td>' +
+      '<td class="wsp-name" data-label="Комплектующее"><b>' + _esc(row.name) + '</b>' + (row.sku ? '<small>Арт.: ' + _esc(row.sku) + '</small>' : '') +
+        (row.bundle ? '<small>Заказывается целиком · ' + positionText(row.sources.length) + ' в составе</small>' : '') + '</td>' +
+      '<td class="wsp-buy" data-label="Купить всего"><b>' + fmt(row.buy) + '&nbsp;' + unit(row.unit) + '</b></td>' +
+      '<td class="wsp-need" data-label="Нужно / склад"><span>Нужно: ' + fmt(row.need) + '&nbsp;' + unit(row.unit) + '</span>' +
+        '<small title="Выделено под эти изделия"><span>На складе:&nbsp;' + fmt(row.stock) + '</span> · <span>В пути:&nbsp;' + fmt(row.transit) + '</span></small></td>' +
+      '<td class="wsp-from" data-label="Откуда прилетело"><div>' + sourceTags(row.sources, row.bundle && row.unit).map(function (t) {
+        return '<span class="wsp-tag" title="Договор ' + _esc(contractFull(t.row.contract_number)) + ' · ' + _esc(productName(t.row)) + '">' + _esc(t.label) + ' — <b>' + _esc(t.qty).replace(/ /g, '&nbsp;') + '</b></span>';
+      }).join('') + '</div></td>' + last + '</tr>';
+  }
+  function supplierTable(group) {
+    var none = !group.id, free = group.rows.filter(function (r) { return !r.locked; });
+    var total = free.reduce(function (n, r) { return n + r.sources.length; }, 0);
+    var on = free.reduce(function (n, r) { return n + pickedSources(r).length; }, 0);
+    return '<div class="wsp-scroll"><table class="wsp-table"><thead><tr><th class="wsp-check"><input type="checkbox" aria-label="Выбрать всё: ' + _esc(group.name) + '" title="Выбрать всё" data-wsp-all="' + group.key + '"' +
+      (total && on === total ? ' checked' : '') + (on && on < total ? ' data-part="1"' : '') + (total ? '' : ' disabled') + '></th><th>Комплектующее</th><th>Купить всего</th><th>Нужно / склад</th><th>Откуда прилетело</th><th>' +
+      (none ? 'Поставщик' : 'Статус') + '</th></tr></thead><tbody>' + group.rows.map(function (r) { return supplierRow(r, none); }).join('') + '</tbody></table></div>';
+  }
+  function supplierCard(group) {
+    var open = supOpen(group), picked = pickedRows(group), n = picked.length, origin = originText(group.rows);
+    var html = '<section class="wsp-card' + (open ? ' open' : '') + '" data-wsp-group="' + group.key + '"><div class="wsp-head" data-wsp-toggle="' + group.key + '">' +
+      '<button type="button" class="wsp-title" aria-expanded="' + open + '" data-wsp-title="' + group.key + '"><span class="wsp-arrow" aria-hidden="true">' + (open ? '▾' : '▸') + '</span><span>' + _esc(group.name) + '</span></button>' +
+      '<span class="wsp-badge blue">' + positionText(group.rows.length) + ' · ' + _esc(sumByUnit(group.rows.map(function (r) { return { unit: r.unit, qty: r.buy }; }))) + ' к закупке</span>' +
+      '<span class="wsp-badge gray" title="' + _esc(origin) + '">' + _esc(origin) + '</span><span class="wsp-actions">';
+    if (!open) html += '<button type="button" class="btn btn-secondary btn-small" data-wsp-expand="' + group.key + '">Раскрыть</button>';
+    else html += '<button type="button" class="btn btn-secondary btn-small" data-wsp-letter="' + group.key + '"><i class="ti ti-mail"></i> Текст письма / запрос счёта</button>' +
+      '<button type="button" class="btn btn-primary btn-small" data-wsp-order="' + group.key + '"' + (n ? '' : ' disabled') + '>Заказать выбранное (' + n + ')</button>';
+    html += '</span></div>';
+    if (open) {
+      html += supplierTable(group) + '<div class="wsp-foot"><div class="wsp-foot-text">' + (n
+        ? '<b>Выбрано: ' + positionText(n) + ' (' + _esc(pickedTotal(picked)) + ')</b> — будет создан 1 общий заказ поставщику «' + _esc(group.name) + '» с привязкой к ' +
+          _esc(originText(picked))
+        : 'Отметьте позиции — из них соберётся 1 общий заказ поставщику «' + _esc(group.name) + '»') + '</div><div class="wsp-actions">' +
+        '<button type="button" class="btn btn-secondary btn-small" data-wsp-recorded="' + group.key + '"' + (n ? '' : ' disabled') + '>Отметить «Уже заказали»</button>' +
+        '<button type="button" class="btn btn-primary btn-small" data-wsp-order="' + group.key + '"' + (n ? '' : ' disabled') + '>Сформировать заказ разом</button></div></div>';
+    }
+    return html + '</section>';
+  }
+  function noSupplierCard(group) {
+    var open = supOpen(group), n = pickedRows(group).length;
+    var names = group.rows.slice(0, 3).map(function (r) { return r.name; }).join(', ') + (group.rows.length > 3 ? ' и ещё ' + (group.rows.length - 3) : '');
+    return '<section class="wsp-card none' + (open ? ' open' : '') + '" data-wsp-group="none"><div class="wsp-head" data-wsp-toggle="none">' +
+      '<button type="button" class="wsp-title" aria-expanded="' + open + '" data-wsp-title="none"><span class="wsp-arrow" aria-hidden="true">' + (open ? '▾' : '▸') + '</span><span>Без поставщика</span></button>' +
+      '<span class="wsp-badge orange">' + positionText(group.rows.length) + ' не распределен' + (/позиция$/.test(positionText(group.rows.length)) ? 'а' : 'ы') + '</span>' +
+      '<span class="wsp-preview" title="' + _esc(names) + '">' + (open ? '' : _esc(names)) + '</span><span class="wsp-actions">' +
+      '<button type="button" class="btn btn-secondary btn-small wsp-assign" ' + (open ? 'data-wsp-assign' + (n ? '' : ' disabled') : 'data-wsp-expand="none"') + '>' +
+      '<i class="ti ti-building-store"></i> Назначить поставщика' + (open && n ? ' (' + n + ')' : '') + '</button></span></div>' + (open ? supplierTable(group) : '') + '</section>';
+  }
+  function supToolbar() {
+    var contracts = supContracts();
+    if (st.sup.contractId && !contracts.some(function (c) { return Number(c.contract_id) === Number(st.sup.contractId); })) st.sup.contractId = '';
+    return toolbar('suppliers', '<select class="wsp-select" aria-label="Договор" data-wsp-contract><option value="">Договор: Все активные (' + contracts.length + ')</option>' +
+      contracts.map(function (c) {
+        return '<option value="' + Number(c.contract_id) + '"' + (Number(c.contract_id) === Number(st.sup.contractId) ? ' selected' : '') + '>Договор: ' + _esc(contractFull(c.number)) + (c.contractor_name ? ' · ' + _esc(c.contractor_name) : '') + '</option>';
+      }).join('') + '</select><input class="wtb-search wsp-search" type="search" aria-label="Поиск по поставщику или детали" placeholder="Поиск по поставщику или детали..." value="' + _esc(st.sup.q) + '" data-wsp-search>');
+  }
+  function renderSuppliers() {
+    var bar = supToolbar(), data = supplierGroups();
+    var none = data.none ? data.none.rows.length : 0;
+    setCounter(data.groups.reduce(function (n, g) { return n + g.rows.length; }, none));
+    setSub('Свод всех комплектующих к закупке, сгруппированный по поставщикам — для заказа одним письмом');
+    var html = '<div class="wtb-root wtb-v311 wsp-root">' + bar.replace('<!--badges-->', '<span class="wsp-counts"><span class="wsp-badge count">Поставщиков: ' + data.groups.length + '</span>' +
+      '<button type="button" class="wsp-badge orange count" data-wsp-none' + (none ? '' : ' disabled') + '>Без поставщика: ' + none + '</button></span>');
+    html += data.groups.map(supplierCard).join('') + (data.none ? noSupplierCard(data.none) : '');
+    if (!data.groups.length && !none) html += '<div class="wtb-empty">' + (st.sup.q ? 'По запросу «' + _esc(st.sup.q) + '» ничего не найдено' : 'Всё есть на складе или уже заказано') + '</div>';
+    return html + '</div>';
+  }
+  function supGroup(key) {
+    var data = supplierGroups();
+    return key === 'none' ? data.none : data.groups.filter(function (g) { return g.key === key; })[0];
+  }
+  function renderKeepScroll() {
+    var snaps = scrollSnapshot();
+    render(); restoreScroll(snaps);
+  }
+  function supSelect(rows, on) {
+    rows.forEach(function (r) { if (!r.locked) r.sources.forEach(function (s) { if (on) st.sup.sel[s.key] = 1; else delete st.sup.sel[s.key]; }); });
+    renderKeepScroll();
+  }
+  function supUnselect(lines) { lines.forEach(function (l) { delete st.sup.sel[l.key]; }); }
+  function handleSupplierClick(e) {
+    var b = e.target.closest('[data-wsp-expand],[data-wsp-letter],[data-wsp-order],[data-wsp-recorded],[data-wsp-assign],[data-wsp-assign-row],[data-wsp-none]');
+    if (!b) {
+      var head = e.target.closest('[data-wsp-toggle]');
+      if (!head || e.target.closest('.wsp-actions')) return false;
+      var key = head.getAttribute('data-wsp-toggle'), current = supGroup(key);
+      if (current) { setSupOpen(key, !supOpen(current)); renderKeepScroll(); }
+      return true;
+    }
+    if (b.hasAttribute('data-wsp-none')) {
+      setSupOpen('none', true); renderKeepScroll();
+      var block = st.container.querySelector('[data-wsp-group="none"]');
+      if (block) block.scrollIntoView({ block: 'start', behavior: 'smooth' });
+      return true;
+    }
+    if (b.hasAttribute('data-wsp-expand')) { setSupOpen(b.getAttribute('data-wsp-expand'), true); renderKeepScroll(); return true; }
+    if (b.hasAttribute('data-wsp-assign') || b.hasAttribute('data-wsp-assign-row')) {
+      var none = supGroup('none'), id = b.getAttribute('data-wsp-assign-row');
+      if (!none) return true;
+      var sources = b.hasAttribute('data-wsp-assign-row')
+        ? (none.rows.filter(function (r) { return r.id === id; })[0] || { sources: [] }).sources
+        : pickedRows(none).flatMap(function (p) { return p.sources; });
+      var lines = sources.map(function (s) { return s.line; });
+      assignSupplier(lines, function () { supUnselect(lines); });
+      return true;
+    }
+    var group = supGroup(b.getAttribute('data-wsp-letter') || b.getAttribute('data-wsp-order') || b.getAttribute('data-wsp-recorded'));
+    if (!group) return true;
+    var picked = pickedRows(group);
+    if (b.hasAttribute('data-wsp-letter')) {
+      openLetter(group.name, picked.length ? picked : group.rows.map(function (r) { return { row: r, sources: r.sources }; }), !picked.length);
+    } else if (b.hasAttribute('data-wsp-order')) startSupplierOrder(group, picked).catch(actionError);
+    else {
+      var recorded = picked.flatMap(function (p) { return p.sources.map(function (s) { return recordedLine(s.row, s.child); }).filter(Boolean); });
+      if (recorded.length) startRecorded(recorded, function () { supUnselect(recorded); }).catch(actionError);
+    }
+    return true;
+  }
+  function bindSuppliers(root) {
+    root.querySelectorAll('[data-part]').forEach(function (el) { el.indeterminate = true; });
+    root.addEventListener('change', function (e) {
+      var el = e.target;
+      if (el.hasAttribute('data-wsp-contract')) { st.sup.contractId = el.value; renderKeepScroll(); return; }
+      if (el.hasAttribute('data-wsp-all')) { var g = supGroup(el.getAttribute('data-wsp-all')); if (g) supSelect(g.rows, el.checked); return; }
+      if (!el.hasAttribute('data-wsp-row')) return;
+      var id = el.getAttribute('data-wsp-row'), group = supGroup(id.split('|')[0]);
+      if (group) supSelect(group.rows.filter(function (r) { return r.id === id; }), el.checked);
+    });
+    root.querySelector('[data-wsp-search]').addEventListener('input', function (e) { st.sup.q = e.target.value || ''; st.sup.found = {}; renderKeepScroll(); });
+  }
+  // Перерисовка заменяет разметку целиком — возвращаем курсор в поиск и фокус клавиатуры.
+  function focusSnapshot() {
+    var el = document.activeElement;
+    if (!el || !st.container || !st.container.contains || !st.container.contains(el)) return null;
+    var search = el.hasAttribute('data-wsp-search'), keyboard = false;
+    try { keyboard = el.matches(':focus-visible'); } catch (e) {}
+    if (!search && !keyboard) return null;
+    var attr = ['data-wsp-search', 'data-wsp-contract', 'data-wsp-row', 'data-wsp-all', 'data-wsp-title', 'data-wtb-view'].filter(function (a) { return el.hasAttribute(a); })[0];
+    return attr ? { attr: attr, value: el.getAttribute(attr), from: search ? el.selectionStart : null, to: search ? el.selectionEnd : null } : null;
+  }
+  function restoreFocus(snap) {
+    if (!snap) return;
+    var el = Array.from(st.container.querySelectorAll('[' + snap.attr + ']')).filter(function (x) { return x.getAttribute(snap.attr) === snap.value || snap.from != null; })[0];
+    if (!el) return;
+    el.focus({ preventScroll: true });
+    if (snap.from != null) el.setSelectionRange(snap.from, snap.to);
+  }
+
+  function letterText(picked, details) {
+    var lines = picked.map(function (p, i) {
+      var parts = p.row.bundle ? p.sources.map(function (s) { return { name: s.line.name, qty: s.buy, unit: s.unit }; }) : null;
+      var total = p.sources.reduce(function (n, s) { return n + s.buy; }, 0);
+      var text = (i + 1) + '. ' + p.row.name + (p.row.sku ? ', арт. ' + p.row.sku : '') + (parts ? ':' : ' — ' + fmt(total) + ' ' + p.row.unit);
+      if (parts) {
+        var merged = {};
+        parts.forEach(function (x) { var k = x.name + '|' + x.unit; (merged[k] = merged[k] || { name: x.name, unit: x.unit, qty: 0 }).qty += x.qty; });
+        Object.keys(merged).forEach(function (k) { text += '\n   – ' + merged[k].name + ' — ' + fmt(merged[k].qty) + ' ' + merged[k].unit; });
+      }
+      if (details) sourceTags(p.sources, p.row.bundle && p.row.unit).forEach(function (t) { text += '\n   · ' + t.label + ' — ' + t.qty; });
+      return text;
+    });
+    return 'Здравствуйте!\n\nПросим выставить счёт на следующие позиции:\n\n' + lines.join('\n') +
+      '\n\nПожалуйста, укажите в ответе цены, наличие и срок поставки.\n\nС уважением,\nАтомус Групп';
+  }
+  function openLetter(supplier, picked, everything) {
+    var box = wtbModal('<div class="wtb-modal-h"><h3>Текст письма / запрос счёта</h3><button type="button" class="modal-close" data-wtb-close aria-label="Закрыть"><i class="ti ti-x"></i></button></div>' +
+      '<div class="wtb-modal-lead">' + _esc(supplier) + ' · ' + positionText(picked.length) + ' (' + _esc(pickedTotal(picked)) + ')' +
+      (everything ? '. Ничего не отмечено — в письмо вошли все позиции поставщика.' : '') + '</div>' +
+      '<div class="wtb-modal-b"><label class="wtb-paid-field"><input type="checkbox" data-letter-details' + (st.sup.details ? ' checked' : '') + '>Показать разбивку по договорам и изделиям</label>' +
+      '<textarea class="wsp-letter" aria-label="Текст письма" data-letter-text></textarea></div>' +
+      '<div class="wtb-modal-f"><button type="button" class="btn btn-secondary" data-wtb-close>Закрыть</button><button type="button" class="btn btn-primary" data-letter-copy>Копировать текст</button></div>');
+    modalCloseButtons(box);
+    var area = box.querySelector('[data-letter-text]'), details = box.querySelector('[data-letter-details]'), copy = box.querySelector('[data-letter-copy]'), timer;
+    function fill() { area.value = letterText(picked, details.checked); }
+    details.onchange = function () { st.sup.details = details.checked; fill(); };
+    fill();
+    copy.onclick = async function () {
+      var ok = false;
+      try { await navigator.clipboard.writeText(area.value); ok = true; } catch (e) {
+        area.focus(); area.select();
+        try { ok = document.execCommand('copy'); } catch (e2) {}
+      }
+      clearTimeout(timer);
+      copy.textContent = ok ? 'Скопировано!' : 'Нажмите Ctrl+C';
+      timer = setTimeout(function () { copy.textContent = 'Копировать текст'; }, 2000);
+    };
+  }
+
+  async function startSupplierOrder(group, picked) {
+    var skipped = [];
+    var rows = picked.map(function (p) {
+      var sources = p.sources.filter(function (s) { return s.line.qty > 0; });
+      var left = p.sources.reduce(function (n, s) { return n + s.buy; }, 0), qty = sources.reduce(function (n, s) { return n + s.line.qty; }, 0);
+      if (left - qty > 1e-6) skipped.push(p.row.name + ' — ' + fmt(left - qty) + ' ' + p.row.unit);
+      // в заказ идёт остаток без черновиков, поэтому и таблетки показывают его же
+      return { row: p.row, qty: qty, sources: sources.map(function (s) { return Object.assign({}, s, { buy: s.line.qty }); }) };
+    }).filter(function (p) { return p.sources.length; });
+    var lines = rows.flatMap(function (p) { return p.sources.map(function (s) { return s.line; }); });
+    if (!lines.length) throw new Error('Все отмеченные позиции уже лежат в черновиках заказов. Оформите их из раздела «Заказы».');
+    var payload = lines.map(function (l) { return linePayload(l, { supplier_id: group.id }); });
+    var encoded, requestId;
+    var box = wtbModal('<div class="wtb-modal-h"><h3>Заказ поставщику «' + _esc(group.name) + '»</h3><button type="button" class="modal-close" data-wtb-close aria-label="Закрыть"><i class="ti ti-x"></i></button></div>' +
+      '<div class="wtb-modal-lead">1 общий заказ в разделе «Заказы»: ' + positionText(rows.length) + ' (' + _esc(pickedTotal(rows)) + ') с привязкой к ' + _esc(originText(rows)) +
+      '. После создания позиции перейдут в «Заказано / В пути». Письмо поставщику автоматически не отправляется.</div><div class="wtb-modal-b">' +
+      '<div class="wsp-order-lines">' + rows.map(function (p) {
+        return '<div class="wsp-order-line"><div><b>' + _esc(p.row.name) + '</b>' + (p.row.sku ? '<small>Арт.: ' + _esc(p.row.sku) + '</small>' : '') + '<div class="wsp-from"><div>' +
+          sourceTags(p.sources, p.row.bundle && p.row.unit).map(function (t) { return '<span class="wsp-tag">' + _esc(t.label) + ' — <b>' + _esc(t.qty) + '</b></span>'; }).join('') +
+          '</div></div></div><strong>' + fmt(p.qty) + '&nbsp;' + unit(p.row.unit) + '</strong></div>';
+      }).join('') + '</div>' +
+      (skipped.length ? '<div class="wsp-note">Уже в черновиках, в этот заказ не войдёт: ' + _esc(skipped.join('; ')) + '</div>' : '') +
+      '<label class="wtb-field wsp-date">Ожидаемая поставка · необязательно<input type="date" data-wsp-date></label>' +
+      '<div data-wsp-existing></div><div class="wtb-action-error" role="alert" data-wsp-error hidden></div></div>' +
+      '<div class="wtb-modal-f"><button type="button" class="btn btn-secondary" data-wtb-close>Отмена</button><button type="button" class="btn btn-primary" data-wsp-create disabled>Проверяем…</button></div>');
+    modalCloseButtons(box);
+    var create = box.querySelector('[data-wsp-create]'), error = box.querySelector('[data-wsp-error]');
+    function fail(e) { error.hidden = false; error.textContent = (e && e.message) || String(e); }
+    try {
+      var preview = successfulPost(await apiPost('/api/supply/what-to-buy/ordered', { dry_run: true, mode: 'order', supplier_id: group.id, items: payload }));
+      if (!box.isConnected) return;
+      var existing = preview.existing_orders || [];
+      if (existing.length) box.querySelector('[data-wsp-existing]').innerHTML = '<div class="wsp-note">По этим позициям у поставщика уже есть: ' +
+        existing.map(function (o) { return _esc(o.order_label || 'ORD-' + o.id) + ' (' + _esc(orderStatusRu(o.status)) + ')'; }).join(', ') + '. Будет создан отдельный заказ на оставшееся количество.</div>';
+      create.textContent = 'Создать заказ';
+      if (preview.can_create) create.disabled = false;
+      else fail('Поставщик недоступен для заказа');
+    } catch (e) { create.textContent = 'Создать заказ'; fail(e); return; }
+    create.onclick = async function () {
+      if (create.disabled) return;
+      create.disabled = true; create.textContent = 'Создаём…'; error.hidden = true;
+      var body = { dry_run: false, mode: 'order', supplier_id: group.id, create_separate: true, expected_date: box.querySelector('[data-wsp-date]').value || null, items: payload };
+      var next = JSON.stringify(body);
+      if (next !== encoded) { encoded = next; requestId = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : 'wtb-' + Date.now() + '-' + Math.random().toString(36).slice(2); }
+      body.request_id = requestId;
+      var order;
+      try { order = successfulPost(await apiPost('/api/supply/what-to-buy/ordered', body)).order; } catch (e) {
+        create.disabled = false; create.textContent = 'Повторить'; fail(e); return;
+      }
+      supUnselect(lines);
+      if (box.isConnected) {
+        box.querySelector('.wtb-modal').innerHTML = '<div class="wtb-modal-h"><h3>Заказ ' + _esc(order.order_label) + ' создан</h3><button type="button" class="modal-close" data-wtb-close aria-label="Закрыть"><i class="ti ti-x"></i></button></div>' +
+          '<div class="wtb-modal-lead">' + _esc(group.name) + ' · ' + positionText(rows.length) + ' (' + _esc(pickedTotal(rows)) + '). Позиции учтены как «Заказано / В пути» по каждому изделию. Поставщику ничего не отправлено.</div>' +
+          '<div class="wtb-modal-f"><button type="button" class="btn btn-secondary" data-wtb-close>Закрыть</button><button type="button" class="btn btn-secondary" data-wsp-after-letter>Текст письма</button>' +
+          '<button type="button" class="btn btn-primary" data-wsp-open-order>Открыть заказ</button></div>';
+        modalCloseButtons(box);
+        box.querySelector('[data-wsp-after-letter]').onclick = function () { openLetter(group.name, rows, false); };
+        box.querySelector('[data-wsp-open-order]').onclick = function () { openOrderCard(order.id); };
+      }
+      try { await refreshCurrent(); } catch (e) { renderKeepScroll(); actionError(new Error('Заказ создан, но список не обновился. Нажмите «Обновить».')); }
+    };
   }
 
   function renderList() {
@@ -813,7 +1120,7 @@
   }
 
   function render() {
-    var html;
+    var html, focus = st.view === 'suppliers' ? focusSnapshot() : null;
     if (st.view === 'landing') html = renderLanding();
     else if (st.view === 'suppliers') html = renderSuppliers();
     else if (st.view === 'list') html = renderList();
@@ -823,6 +1130,7 @@
     st.container.innerHTML = html;
     syncOrderBar();
     bind();
+    restoreFocus(focus);
     refreshShippingClock();
   }
 
@@ -1213,7 +1521,9 @@
   function bind() {
     var root = st.container.querySelector('.wtb-root');
     if (!root) return;
+    if (st.view === 'suppliers') bindSuppliers(root);
     root.addEventListener('click', function (e) {
+      if (st.view === 'suppliers' && handleSupplierClick(e)) return;
       if (handleProcurementClick(e)) return;
       var viewBtn = e.target.closest('[data-wtb-view]');
       if (viewBtn) { e.preventDefault(); setView(viewBtn.getAttribute('data-wtb-view')).catch(actionError); return; }
@@ -1468,15 +1778,16 @@
     });
   }
   async function refreshCurrent() {
-    var view = st.view, contractId = st.contractId, seq = st.loadSeq;
-    var snaps = scrollSnapshot();
-    var landing = await wtbGet(), tree = null;
+    var view = st.view, contractId = st.contractId, seq = st.loadSeq, turn = ++st.refreshSeq;
+    // «По поставщикам» — один запрос: в нём и договоры, и все изделия.
+    var landing = view === 'suppliers' ? null : await wtbGet(), tree = null;
     if (contractId) tree = await wtbGet({ contract_id: contractId });
     else if (view === 'list' || view === 'products' || view === 'suppliers') tree = await wtbGet({ view: 'products' });
     // Пока грузили, человек мог уйти на другой договор/вкладку — не затираем его выбор.
-    if (seq !== st.loadSeq || view !== st.view || contractId !== st.contractId) return;
-    st.landing = landing;
+    if (turn !== st.refreshSeq || seq !== st.loadSeq || view !== st.view || contractId !== st.contractId) return;
+    if (landing) st.landing = landing;
     if (tree) st.tree = tree;
+    var snaps = scrollSnapshot(); // после загрузки: пока ждали, человек мог прокрутить
     render();
     restoreScroll(snaps);
     requestAnimationFrame(function () { restoreScroll(snaps); });
@@ -1806,7 +2117,7 @@
     query.focus();
   }
 
-  async function startRecorded(lines) {
+  async function startRecorded(lines, onSaved) {
     var directory = await apiGet('/api/suppliers');
     var suppliers = (directory.suppliers || directory.items || []).filter(function (s) { return s.is_active !== false && s.is_active !== 0; });
     var ids = Array.from(new Set(lines.map(function (l) { return l.supplier_id; }).filter(Boolean)));
@@ -1945,7 +2256,9 @@
       submitting = true; submit.disabled = true;
       try {
         var result = successfulPost(await apiPost('/api/supply/what-to-buy/ordered', body(false)));
-        closeWtbModal(); await refreshCurrent();
+        closeWtbModal();
+        if (onSaved) onSaved();
+        await refreshCurrent();
         if (typeof showToast === 'function') showToast('Учтён заказ ' + result.order.order_label + '. Количество — в пути.', 'success');
       } catch (error) {
         submitting = false;

@@ -134,7 +134,7 @@ const out=process.env.WTB_QA_OUTPUT||path.join(root,'docs/previews/supply-311');
   await page.locator('[data-manual-append]').selectOption('99');
   assert.equal(await page.locator('[data-manual-submit]').isEnabled(),true);
   await page.locator('#wtb-order-modal [data-wtb-close]').first().click();
-  await page.locator('[data-wtb-view="list"]').click();
+  await page.locator('[data-wtb-view="list"]').evaluate(e=>{e.closest('details').open=true;});await page.locator('[data-wtb-view="list"]').click();
   await page.locator('.wtb-general-row').first().waitFor();
   const shared=page.locator('.wtb-general-row').filter({has:page.locator('.wtb-general-info>b',{hasText:'Блок питания'})});
   assert.equal(await shared.locator('.wtb-destination').count(),2);
@@ -319,7 +319,7 @@ const out=process.env.WTB_QA_OUTPUT||path.join(root,'docs/previews/supply-311');
    await page.screenshot({path:path.join(out,'contract-25-mobile.png')});
    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'real-data mobile overflow');
    await page.setViewportSize({width:1440,height:1000});
-   await page.locator('[data-wtb-view="list"]').click();
+   await page.locator('[data-wtb-view="list"]').evaluate(e=>{e.closest('details').open=true;});await page.locator('[data-wtb-view="list"]').click();
    await page.screenshot({path:path.join(out,'all-contracts-desktop.png')});
    for(const id of Object.keys(snapshot.extra_contracts||{})){
     await page.evaluate(()=>wtbTryLoad(document.getElementById('supply')));
