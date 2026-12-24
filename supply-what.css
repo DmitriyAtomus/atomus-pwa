@@ -557,3 +557,49 @@ button.wsp-badge.orange.count:disabled{background:#fff;border-color:var(--wtb-bo
   .wsp-table td.wsp-need:before{content:attr(data-label);display:block;color:var(--wtb-light);font-size:10px}
   .wsp-table td.wsp-buy:before{content:attr(data-label);display:block;color:var(--wtb-light);font-size:10px}
 }
+
+/* v2.46.334: «Привязать к складу» и «Пришло» */
+.wtb-linkstock-btn{display:inline-flex;align-items:center;gap:4px;border:1px solid #c9d3e6;background:#fff;color:#2f4a7a;border-radius:7px;padding:3px 7px;font:inherit;font-size:11.5px;line-height:1.3;cursor:pointer;white-space:nowrap;margin-top:4px;}
+.wtb-linkstock-btn:hover{background:#eef3fb;border-color:#9fb3d6;}
+.wtb-linkstock-btn .ti{font-size:13px;}
+.wtb-line-actions .wtb-linkstock-btn{margin-top:0;}
+.wsp-linkcell{display:flex;flex-wrap:wrap;gap:4px;margin-top:5px;}
+.wsp-linkcell .wtb-linkstock-btn{margin-top:0;}
+.wtb-arrived-btn{border-color:#b9dcc6;color:#1f7a43;}
+.wtb-arrived-btn:hover{background:#edf8f1;border-color:#8cc6a2;}
+.wtb-cstat .wtb-linkstock-btn,.wtb-cstat .wtb-arrived-btn{margin-top:0;padding:6px 10px;font-size:12.5px;}
+#wtb-order-modal .wtb-ls-modal{width:min(860px,96vw);max-width:860px;}
+#wtb-order-modal .wtb-ls-source{display:flex;flex-direction:column;gap:2px;margin-top:4px;font-weight:400;}
+#wtb-order-modal .wtb-ls-source .nm{font-size:14px;color:#1b2030;font-weight:600;}
+#wtb-order-modal .wtb-ls-source small{color:#6b7285;font-size:12px;}
+#wtb-order-modal .wtb-ls-cols,#wtb-order-modal .wtb-ls-item{display:grid;grid-template-columns:22px minmax(0,2.4fr) minmax(0,1fr) 120px minmax(0,1fr);gap:8px;align-items:center;}
+#wtb-order-modal .wtb-ls-cols{font-size:11px;color:#7a8194;padding:4px 10px;}
+#wtb-order-modal .wtb-ls-list{max-height:300px;overflow:auto;border:1px solid #e3e7f0;border-radius:10px;}
+#wtb-order-modal .wtb-ls-item{padding:8px 10px;border-bottom:1px solid #eef1f6;cursor:pointer;font-size:13px;}
+#wtb-order-modal .wtb-ls-item:last-child{border-bottom:0;}
+#wtb-order-modal .wtb-ls-item:hover{background:#f6f8fc;}
+#wtb-order-modal .wtb-ls-item.on{background:#eaf1fd;box-shadow:inset 3px 0 0 #2f6fe0;}
+#wtb-order-modal .wtb-ls-main{display:flex;flex-direction:column;min-width:0;}
+#wtb-order-modal .wtb-ls-main b{font-weight:600;color:#1b2030;overflow-wrap:anywhere;}
+#wtb-order-modal .wtb-ls-main small,#wtb-order-modal .wtb-ls-cat,#wtb-order-modal .wtb-ls-sup{color:#6b7285;font-size:12px;}
+#wtb-order-modal .wtb-ls-stock{color:#6b7285;white-space:nowrap;}
+#wtb-order-modal .wtb-ls-stock.ok{color:#1f8a4c;font-weight:600;}
+#wtb-order-modal .wtb-ls-stock.ok b{color:#1f8a4c;}
+#wtb-order-modal .wtb-ls-scope{border:1px solid #e3e7f0;border-radius:10px;padding:8px 12px 10px;margin:12px 0 8px;}
+#wtb-order-modal .wtb-ls-scope legend{font-size:12px;color:#4a5061;padding:0 4px;}
+#wtb-order-modal .wtb-ls-radio{display:flex;gap:8px;align-items:flex-start;padding:4px 0;cursor:pointer;font-size:13px;}
+#wtb-order-modal .wtb-ls-radio input{margin-top:3px;}
+#wtb-order-modal .wtb-ls-radio span{display:flex;flex-direction:column;}
+#wtb-order-modal .wtb-ls-radio small{color:#6b7285;font-size:12px;}
+#wtb-order-modal .wtb-ls-radio.disabled{opacity:.6;cursor:default;}
+#wtb-order-modal .wtb-ls-models{margin:2px 0 6px 26px;padding:0;font-size:12.5px;color:#2b3142;max-height:120px;overflow:auto;}
+#wtb-order-modal .wtb-ls-models span{color:#6b7285;}
+#wtb-order-modal .wtb-ls-item-pick{display:flex;gap:8px;align-items:center;margin:4px 0 4px 26px;font-size:12.5px;}
+#wtb-order-modal .wtb-ls-note{font-size:12px;color:#6b7285;margin:4px 0;}
+#wtb-order-modal .wtb-ls-archive{display:flex;gap:8px;align-items:center;font-size:13px;margin-top:6px;}
+#wtb-order-modal .wtb-ls-archive.disabled{color:#8a90a0;}
+@media (max-width:700px){
+  #wtb-order-modal .wtb-ls-cols{display:none;}
+  #wtb-order-modal .wtb-ls-item{grid-template-columns:22px minmax(0,1fr) auto;}
+  #wtb-order-modal .wtb-ls-cat,#wtb-order-modal .wtb-ls-sup{grid-column:2;}
+}

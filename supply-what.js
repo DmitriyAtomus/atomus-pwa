@@ -490,6 +490,7 @@
         '">УПД №' + _esc(arrival.document_number || arrival.invoice_id) + ' · ' + fmt(arrival.qty) + ' ' + unit(ch.unit) + '</button>';
     });
     if (Number(ch.stock_available_to_reserve) > 0) action += '<button type="button" class="wtb-small-btn" data-wtb-reserve="' + row.contract_item_id + '" data-component="' + ch.component_id + '">Зарезервировать под этот заказ</button>';
+    if (childLinkable(row, ch)) action += linkBtn('data-wtb-link-stock="' + Number(ch.component_id) + '" data-item="' + Number(row.contract_item_id) + '" data-name="' + _esc(ch.name || '') + '" data-sku="' + _esc(ch.sku || '') + '"', true);
     var warn = (ch.warnings || []).filter(function (w) { return w.code !== 'stale_inventory' && w.code !== 'in_stock_not_reserved'; });
     var stockQty = ch.stock_on_hand == null ? ch.stock_allocated : ch.stock_on_hand;
     var stockBits = [];
@@ -602,6 +603,8 @@
       productionStatus(row) + '<div class="wtb-cstat">' +
       (normal.length ? '<button type="button" class="wtb-order-btn" data-wtb-order-group="' + _esc(id) + '">Заказать</button>' : '') +
       (manual.length ? '<button type="button" class="wtb-order-btn wtb-manual-btn" data-wtb-record-group="' + _esc(id) + '">Уже заказали</button>' : '') +
+      (directNeedsBuy(row) ? linkBtn('data-wtb-link-stock="0" data-direct data-item="' + Number(row.contract_item_id) + '" data-name="' + _esc(row.name || '') + '"', false) +
+        '<button type="button" class="wtb-order-btn wtb-arrived-btn" data-wtb-arrived-mark="' + Number(row.contract_item_id) + '"><i class="ti ti-package-import"></i> Пришло</button>' : '') +
       ((row.data_errors || []).length ? '<span class="wtb-pill err">Проверить состав · ' + row.data_errors.length + '</span>' : '') + '<span class="wtb-tog">▾</span></div></div><div class="wtb-bodyc">' + body + '</div></section>';
   }
 
@@ -741,6 +744,19 @@
     return group.byRow ? st.sup.found[group.key] !== false : !!st.sup.open[group.key];
   }
   function setSupOpen(key, value) { st.sup.open[key] = value; st.sup.found[key] = value; }
+  function supLinkCell(row) {
+    if (row.bundle || !row.sources.length) return '';
+    var first = row.sources[0], ch = first.child;
+    var choices = row.sources.map(function (s) { return { contract_item_id: s.row.contract_item_id, name: s.product, contract_number: s.row.contract_number }; });
+    var attrs;
+    if (ch && ch.component_id) {
+      attrs = 'data-wtb-link-stock="' + Number(ch.component_id) + '" data-aggregate data-name="' + _esc(ch.name || row.name || '') + '" data-sku="' + _esc(ch.sku || '') + '"';
+    } else if (!ch && isDirectPurchase(first.row)) {
+      return '<span class="wsp-linkcell">' + linkBtn('data-wtb-link-stock="0" data-direct data-item="' + Number(first.row.contract_item_id) + '" data-name="' + _esc(first.row.name || '') + '"', true) +
+        '<button type="button" class="wtb-linkstock-btn wtb-arrived-btn" data-wtb-arrived-mark="' + Number(first.row.contract_item_id) + '"><i class="ti ti-package-import"></i> Пришло</button></span>';
+    } else return '';
+    return '<span class="wsp-linkcell">' + linkBtn(attrs + ' data-sources="' + _esc(JSON.stringify(choices)) + '"', true) + '</span>';
+  }
   function supplierRow(row, none) {
     var picked = pickedSources(row).length, all = picked === row.sources.length && picked > 0;
     var drafts = {};
@@ -753,7 +769,7 @@
     return '<tr' + (picked ? ' class="on"' : '') + '><td class="wsp-check"><input type="checkbox" aria-label="Выбрать ' + _esc(row.name) + '" data-wsp-row="' + _esc(row.id) + '"' +
       (all ? ' checked' : '') + (picked && !all ? ' data-part="1"' : '') + (row.locked ? ' disabled' : '') + '></td>' +
       '<td class="wsp-name" data-label="Комплектующее"><b>' + _esc(row.name) + '</b>' + (row.sku ? '<small>Арт.: ' + _esc(row.sku) + '</small>' : '') +
-        (row.bundle ? '<small>Заказывается целиком · ' + positionText(row.sources.length) + ' в составе</small>' : '') + '</td>' +
+        (row.bundle ? '<small>Заказывается целиком · ' + positionText(row.sources.length) + ' в составе</small>' : '') + supLinkCell(row) + '</td>' +
       '<td class="wsp-buy" data-label="Купить всего"><b>' + fmt(row.buy) + '&nbsp;' + unit(row.unit) + '</b></td>' +
       '<td class="wsp-need" data-label="Нужно / склад"><span>Нужно: ' + fmt(row.need) + '&nbsp;' + unit(row.unit) + '</span>' +
         '<small title="Выделено под эти изделия"><span>На складе:&nbsp;' + fmt(row.stock) + '</span> · <span>В пути:&nbsp;' + fmt(row.transit) + '</span></small></td>' +
@@ -1523,6 +1539,7 @@
     if (!root) return;
     if (st.view === 'suppliers') bindSuppliers(root);
     root.addEventListener('click', function (e) {
+      if (handleLinkClick(e)) return;
       if (st.view === 'suppliers' && handleSupplierClick(e)) return;
       if (handleProcurementClick(e)) return;
       var viewBtn = e.target.closest('[data-wtb-view]');
@@ -2269,5 +2286,323 @@
       }
     };
     setInvoice(null);
+  }
+
+  // ===== v2.46.334: «Привязать к складу» и «Пришло» =====
+  var linkState = null;
+  var LINK_STOP = { 'шт': 1, 'шт.': 1, 'штук': 1, 'м': 1, 'мм': 1, 'см': 1, 'кг': 1, 'г': 1, 'л': 1, 'м.': 1,
+    'компл': 1, 'компл.': 1, 'комплект': 1, 'уп': 1, 'уп.': 1, 'сенсорная': 0 };
+  function linkNormalize(s) {
+    return String(s == null ? '' : s).toLowerCase().replace(/ё/g, 'е')
+      .replace(/(\d)\s*[*xх×✕✖]\s*(?=\d)/g, '$1×').replace(/\s+/g, ' ').trim();
+  }
+  // Умная автоподстановка: артикулы/модели (есть цифра и буква или дефис), иначе значимые слова.
+  function linkSuggestQuery(name, sku) {
+    var raw = String(name || '') + ' ' + String(sku || '');
+    var norm = linkNormalize(raw);
+    var tokens = norm.split(/[\s,;:()"'«»]+/).map(function (t) { return t.replace(/^[.\-]+|[.\-]+$/g, ''); }).filter(Boolean);
+    tokens = tokens.filter(function (t) { return !LINK_STOP[t] && !/^(шт|штук|компл|уп)\.?$/.test(t); });
+    var codes = tokens.filter(function (t) { return /\d/.test(t) && (/[a-zа-я]/.test(t) || /[-×./]/.test(t)) && t.length >= 3; });
+    if (codes.length) {
+      var brands = tokens.filter(function (t) { return /^[a-z]{3,}$/.test(t) && !/^(the|and|for)$/.test(t); });
+      return codes.slice(0, 2).join(' ');
+    }
+    var words = tokens.filter(function (t) { return t.length >= 3 || /\d/.test(t); });
+    return words.slice(0, 4).join(' ');
+  }
+  function linkBtn(attrs, compact) {
+    return '<button type="button" class="wtb-linkstock-btn" ' + attrs + ' title="Привязать к складской карточке">' +
+      '<i class="ti ti-link"></i>' + (compact ? '<span class="wtb-linkstock-text">Привязать к складу</span>' : 'Привязать к складу') + '</button>';
+  }
+  function isDirectPurchase(row) {
+    return !!row && !row.model_id && !(row.children && row.children.length) &&
+      (row.supply_kind === 'sale_product' || row.supply_kind === 'free_text');
+  }
+  function directNeedsBuy(row) {
+    return isDirectPurchase(row) && !row.historical && (Number(row.to_buy_qty) > 0 || Number(row.direct_to_buy) > 0 || toOrder(row) > 0);
+  }
+  function childLinkable(row, ch) {
+    return !!ch && !!ch.component_id && !ch.inactive && !row.historical &&
+      (Number(ch.to_buy) > 0 || Number(ch.stock_on_hand != null ? ch.stock_on_hand : ch.stock_allocated) <= 0);
+  }
+  function findRowByItem(iid) {
+    var pools = [st.tree && st.tree.items, st.landing && st.landing.items];
+    for (var i = 0; i < pools.length; i++) {
+      var r = (pools[i] || []).filter(function (x) { return Number(x.contract_item_id) === Number(iid); })[0];
+      if (r) return r;
+    }
+    return null;
+  }
+  function linkStockText(c) {
+    var free = Number(c.stock_free) || 0;
+    return '<span class="wtb-ls-stock' + (free > 0 ? ' ok' : '') + '"><b>' + fmt(free) + '</b> / ' + fmt(c.stock_total) + ' ' + _esc(c.unit || 'шт.') + '</span>';
+  }
+  function linkResultsHtml(list, selected) {
+    if (!list || !list.length) return '<div class="wtb-empty">Складских карточек не найдено. Измените запрос.</div>';
+    return '<div class="wtb-ls-list" role="radiogroup" aria-label="Складские карточки">' + list.map(function (c) {
+      var on = Number(selected) === Number(c.id);
+      return '<label class="wtb-ls-item' + (on ? ' on' : '') + '" data-ls-card="' + Number(c.id) + '">' +
+        '<input type="radio" name="wtb-ls-pick" value="' + Number(c.id) + '"' + (on ? ' checked' : '') + '>' +
+        '<span class="wtb-ls-main"><b>' + _esc(c.name) + '</b><small>' + (c.sku ? 'Арт.: ' + _esc(c.sku) + ' · ' : '') + '#' + Number(c.id) + '</small></span>' +
+        '<span class="wtb-ls-cat" data-label="Категория">' + _esc(c.category || '—') + '</span>' +
+        '<span class="wtb-ls-qty" data-label="Свободно / всего">' + linkStockText(c) + '</span>' +
+        '<span class="wtb-ls-sup" data-label="Поставщик">' + _esc(c.default_supplier || '—') + '</span></label>';
+    }).join('') + '</div>';
+  }
+  function linkScopeHtml(ls) {
+    var p = ls.preview || {};
+    if (ls.direct) {
+      return '<div class="wtb-ls-scope"><div class="wtb-ls-note"><i class="ti ti-info-circle"></i> Покупная строка договора без состава: она будет привязана к выбранной складской карточке. Если на складе есть свободный остаток, он сразу зарезервируется под эту позицию.</div></div>';
+    }
+    var models = p.models || [];
+    var items = (p.items || []);
+    var current = ls.itemId ? items.filter(function (i) { return Number(i.contract_item_id) === Number(ls.itemId); })[0] : null;
+    var html = '<fieldset class="wtb-ls-scope"><legend>Где заменить</legend>' +
+      '<label class="wtb-ls-radio"><input type="radio" name="wtb-ls-scope" value="all_models"' + (ls.scope === 'all_models' ? ' checked' : '') + '>' +
+      '<span><b>Во всех составах моделей</b><small>Моделей с этой карточкой: ' + models.length + '</small></span></label>' +
+      (models.length ? '<ul class="wtb-ls-models">' + models.map(function (m) {
+        return '<li>' + _esc(m.article || m.name || ('модель ' + m.model_id)) + (m.article && m.name ? ' · ' + _esc(m.name) : '') +
+          ' <span>— ' + fmt(m.qty_required) + ' на изделие</span></li>';
+      }).join('') + '</ul>' : '<div class="wtb-ls-note">В составах моделей карточка не используется.</div>');
+    if (ls.itemChoices && ls.itemChoices.length && ls.scope === 'single_item') {
+      html += '<label class="wtb-ls-item-pick">Изделие<select data-ls-item>' + ls.itemChoices.map(function (i) {
+        return '<option value="' + Number(i.contract_item_id) + '"' + (Number(i.contract_item_id) === Number(ls.itemId) ? ' selected' : '') + '>' +
+          _esc((i.contract_number ? i.contract_number + ' · ' : '') + (i.name || '')) + '</option>';
+      }).join('') + '</select></label>';
+    }
+    var canSingle = !!ls.itemId || !!(ls.itemChoices && ls.itemChoices.length);
+    html += '<label class="wtb-ls-radio' + (canSingle ? '' : ' disabled') + '"><input type="radio" name="wtb-ls-scope" value="single_item"' +
+      (ls.scope === 'single_item' ? ' checked' : '') + (canSingle ? '' : ' disabled') + '>' +
+      '<span><b>Только в текущем изделии</b><small>' + (canSingle
+        ? _esc(current ? ((current.contract_number ? current.contract_number + ' · ' : '') + current.name) : (ls.itemLabel || '')) +
+          ' — замена записывается в комплектацию этого изделия, состав модели для остальных не меняется'
+        : 'Откройте строку конкретного изделия') + '</small></span></label></fieldset>';
+    return html;
+  }
+  function linkArchiveHtml(ls) {
+    if (ls.direct) return '';
+    var p = ls.preview || {};
+    var a = ls.scope === 'single_item' ? (p.archive_single_item || p.archive) : (p.archive_all_models || p.archive);
+    a = a || { can_archive: false, reason: '' };
+    ls.archiveInfo = a;
+    if (!a.can_archive) ls.archive = false;
+    return '<label class="wtb-ls-archive' + (a.can_archive ? '' : ' disabled') + '"><input type="checkbox" data-ls-archive' +
+      (ls.archive && a.can_archive ? ' checked' : '') + (a.can_archive ? '' : ' disabled') + '> Архивировать пустой дубль после привязки</label>' +
+      (a.can_archive ? '' : '<div class="wtb-ls-note">' + _esc(a.reason || 'Архивация недоступна') + '</div>');
+  }
+  function linkModalHtml(ls) {
+    var s = (ls.preview && ls.preview.source) || {};
+    var head = '<div class="wtb-modal-h"><div><b>Привязать к складу</b><div class="wtb-ls-source">' +
+      '<span class="nm">' + _esc(s.name || ls.name || '') + '</span>' +
+      (s.id ? '<small>Карточка #' + Number(s.id) + (s.sku ? ' · Арт.: ' + _esc(s.sku) : '') + '</small>' : '<small>Покупная строка договора без состава</small>') +
+      (s.id ? '<small>Остаток на этой карточке: ' + fmt(s.stock_total) + ' ' + _esc(s.unit || 'шт.') +
+        (Number(s.stock_reserved) > 0 ? ' · в резерве ' + fmt(s.stock_reserved) : '') + '</small>' : '') +
+      '</div></div><button type="button" class="wtb-modal-x" data-wtb-close aria-label="Закрыть">×</button></div>';
+    return head + '<div class="wtb-modal-b wtb-ls-body">' +
+      '<label class="wtb-field">Поиск складской карточки по названию или артикулу<input type="search" data-ls-search value="' + _esc(ls.q) + '" placeholder="Название или артикул" autocomplete="off"></label>' +
+      '<div class="wtb-ls-cols"><span></span><span>Карточка</span><span>Категория</span><span>Свободно / всего</span><span>Поставщик</span></div>' +
+      '<div data-ls-results>' + linkResultsHtml(ls.results, ls.target) + '</div>' +
+      '<div data-ls-scope>' + linkScopeHtml(ls) + '</div>' +
+      '<div data-ls-archive-box>' + linkArchiveHtml(ls) + '</div>' +
+      '<div class="wtb-action-error" role="alert" data-ls-error hidden></div></div>' +
+      '<div class="wtb-modal-f"><button type="button" class="btn btn-secondary" data-wtb-close>Отмена</button>' +
+      '<button type="button" class="btn btn-primary" data-ls-submit' + (ls.target ? '' : ' disabled') + '>Привязать</button></div>';
+  }
+  function linkQuery(ls, extra) {
+    var q = new URLSearchParams();
+    if (ls.sourceId) q.set('source_component_id', ls.sourceId);
+    if (ls.itemId) q.set('contract_item_id', ls.itemId);
+    q.set('scope', ls.scope || 'all_models');
+    Object.keys(extra || {}).forEach(function (k) { q.set(k, extra[k]); });
+    return '/api/supply/what-to-buy/link-to-stock?' + q.toString();
+  }
+  async function openLinkModal(opts) {
+    var ls = linkState = {
+      sourceId: opts.sourceId || null, itemId: opts.itemId || null, direct: !!opts.direct,
+      name: opts.name || '', sku: opts.sku || '', scope: opts.direct ? 'single_item' : 'all_models',
+      target: null, archive: false, preview: null, results: [], itemChoices: opts.itemChoices || null,
+      itemLabel: opts.itemLabel || '', seq: 0
+    };
+    ls.q = linkSuggestQuery(ls.name, ls.sku);
+    var box = wtbModal('<div class="wtb-modal-h"><b>Привязать к складу</b></div><div class="wtb-modal-b"><div class="wtb-empty">Загрузка…</div></div>');
+    box.querySelector('.wtb-modal').classList.add('wtb-ls-modal');
+    try {
+      var p = await apiGet(linkQuery(ls, { q: ls.q }));
+      if (linkState !== ls) return;
+      ls.preview = p; ls.results = p.results || [];
+      if (!ls.direct && !ls.itemId && (p.items || []).length) {
+        ls.itemChoices = p.items;
+      }
+      if (!ls.direct && ls.itemChoices && ls.itemChoices.length && !ls.itemId) ls.itemId = null;
+    } catch (e) {
+      box.querySelector('.wtb-modal-b').innerHTML = '<div class="wtb-action-error" role="alert">' + _esc((e && (e.serverMessage || e.message)) || 'Не удалось загрузить') + '</div>';
+      return;
+    }
+    renderLinkModal(box);
+  }
+  function renderLinkModal(box) {
+    var ls = linkState;
+    box = box || document.getElementById('wtb-order-modal');
+    if (!box || !ls) return;
+    box.querySelector('.wtb-modal').innerHTML = linkModalHtml(ls);
+    modalCloseButtons(box);
+    var search = box.querySelector('[data-ls-search]');
+    var timer = null;
+    search.addEventListener('input', function () {
+      ls.q = search.value;
+      clearTimeout(timer);
+      timer = setTimeout(function () { reloadLinkResults(box); }, 220);
+    });
+    search.focus();
+    try { search.setSelectionRange(search.value.length, search.value.length); } catch (e) {}
+    bindLinkModal(box);
+  }
+  async function reloadLinkResults(box) {
+    var ls = linkState, turn = ++ls.seq;
+    try {
+      var p = await apiGet(linkQuery(ls, { q: ls.q }));
+      if (turn !== ls.seq || linkState !== ls) return;
+      ls.results = p.results || [];
+      if (ls.target && !ls.results.some(function (c) { return Number(c.id) === Number(ls.target); })) ls.target = null;
+      var host = box.querySelector('[data-ls-results]');
+      if (host) host.innerHTML = linkResultsHtml(ls.results, ls.target);
+      var sub = box.querySelector('[data-ls-submit]');
+      if (sub) sub.disabled = !ls.target;
+      bindLinkModal(box);
+    } catch (e) { /* оставляем прошлый список */ }
+  }
+  function bindLinkModal(box) {
+    var ls = linkState;
+    box.querySelectorAll('[data-ls-card] input').forEach(function (inp) {
+      inp.onchange = function () {
+        ls.target = Number(inp.value);
+        box.querySelectorAll('[data-ls-card]').forEach(function (l) { l.classList.toggle('on', l.querySelector('input').checked); });
+        box.querySelector('[data-ls-submit]').disabled = false;
+      };
+    });
+    box.querySelectorAll('input[name="wtb-ls-scope"]').forEach(function (inp) {
+      inp.onchange = async function () {
+        ls.scope = inp.value;
+        if (ls.scope === 'single_item' && !ls.itemId && ls.itemChoices && ls.itemChoices.length) ls.itemId = ls.itemChoices[0].contract_item_id;
+        if (ls.scope === 'single_item' && ls.itemId) {
+          try { ls.preview = await apiGet(linkQuery(ls, { q: ls.q })); ls.results = ls.preview.results || []; } catch (e) {}
+        }
+        var host = box.querySelector('[data-ls-scope]');
+        if (host) host.innerHTML = linkScopeHtml(ls);
+        var ab = box.querySelector('[data-ls-archive-box]');
+        if (ab) ab.innerHTML = linkArchiveHtml(ls);
+        var res = box.querySelector('[data-ls-results]');
+        if (res) res.innerHTML = linkResultsHtml(ls.results, ls.target);
+        bindLinkModal(box);
+      };
+    });
+    var pick = box.querySelector('[data-ls-item]');
+    if (pick) pick.onchange = async function () {
+      ls.itemId = Number(pick.value);
+      try { ls.preview = await apiGet(linkQuery(ls, { q: ls.q })); } catch (e) {}
+      var host = box.querySelector('[data-ls-scope]');
+      if (host) host.innerHTML = linkScopeHtml(ls);
+      var ab = box.querySelector('[data-ls-archive-box]');
+      if (ab) ab.innerHTML = linkArchiveHtml(ls);
+      bindLinkModal(box);
+    };
+    var arch = box.querySelector('[data-ls-archive]');
+    if (arch) arch.onchange = function () { ls.archive = arch.checked; };
+    var sub = box.querySelector('[data-ls-submit]');
+    if (sub) sub.onclick = function () { submitLink(box); };
+  }
+  async function submitLink(box) {
+    var ls = linkState;
+    if (!ls || !ls.target) return;
+    var sub = box.querySelector('[data-ls-submit]'), err = box.querySelector('[data-ls-error]');
+    sub.disabled = true;
+    var body = { target_component_id: ls.target, scope: ls.direct ? 'single_item' : ls.scope };
+    if (ls.sourceId) body.source_component_id = ls.sourceId;
+    if (ls.itemId && (ls.direct || ls.scope === 'single_item')) body.contract_item_id = ls.itemId;
+    if (!ls.direct && ls.archive && ls.archiveInfo && ls.archiveInfo.can_archive) body.archive_source = true;
+    try {
+      var res = successfulPost(await apiPost('/api/supply/what-to-buy/link-to-stock', body));
+      closeWtbModal();
+      linkState = null;
+      await refreshCurrent();
+      var n = Number(res.updated) || 0;
+      var text = 'Привязано к складу: обновлено составов ' + n;
+      if (res.direct_purchase_item) text = 'Привязано к складу' + (Number(res.reserved_qty) > 0 ? ': зарезервировано ' + fmt(res.reserved_qty) : '');
+      if (body.archive_source) text += res.archived ? ' · дубль архивирован' : ' · дубль не архивирован' + (res.archive && res.archive.reason ? ' (' + res.archive.reason + ')' : '');
+      if (typeof showToast === 'function') showToast(text, 'success');
+    } catch (e) {
+      sub.disabled = false;
+      if (err) { err.hidden = false; err.textContent = (e && e.message) || 'Не удалось привязать'; }
+    }
+  }
+  // «Пришло» для покупной строки без состава
+  async function openArrivedModal(itemId) {
+    var row = findRowByItem(itemId) || {};
+    var box = wtbModal('<div class="wtb-modal-h"><b>Позиция пришла</b></div><div class="wtb-modal-b"><div class="wtb-empty">Проверяем склад…</div></div>');
+    var data = { candidates: [] };
+    try { data = await apiGet('/api/supply/what-to-buy/arrived?contract_item_id=' + Number(itemId)); } catch (e) {}
+    var cands = data.candidates || [];
+    var html = '<div class="wtb-modal-h"><div><b>Позиция пришла</b><div class="wtb-ls-source"><span class="nm">' + _esc(row.name || data.name || '') + '</span></div></div>' +
+      '<button type="button" class="wtb-modal-x" data-wtb-close aria-label="Закрыть">×</button></div><div class="wtb-modal-b">';
+    if (cands.length) {
+      html += '<div class="wtb-ls-note">На складе найдена похожая карточка — можно привязать её и отметить позицию поступившей.</div>' +
+        '<div class="wtb-ls-list" role="radiogroup">' + cands.map(function (c, i) {
+          return '<label class="wtb-ls-item' + (i === 0 ? ' on' : '') + '" data-arr-card="' + Number(c.id) + '"><input type="radio" name="wtb-arr-pick" value="' + Number(c.id) + '"' + (i === 0 ? ' checked' : '') + '>' +
+            '<span class="wtb-ls-main"><b>' + _esc(c.name) + '</b><small>' + (c.sku ? 'Арт.: ' + _esc(c.sku) : '#' + Number(c.id)) + '</small></span>' +
+            '<span class="wtb-ls-cat">' + _esc(c.category || '—') + '</span><span class="wtb-ls-qty">' + linkStockText(c) + '</span>' +
+            '<span class="wtb-ls-sup">' + _esc(c.default_supplier || '—') + '</span></label>';
+        }).join('') + '</div>';
+    } else {
+      html += '<div class="wtb-ls-note">Похожих складских карточек не найдено. Позиция будет отмечена поступившей и больше не попадёт в «Купить».</div>';
+    }
+    html += '<div class="wtb-action-error" role="alert" data-arr-error hidden></div></div><div class="wtb-modal-f">' +
+      '<button type="button" class="btn btn-secondary" data-wtb-close>Отмена</button>' +
+      '<button type="button" class="btn btn-secondary" data-arr-only>Просто отметить «Пришло»</button>' +
+      (cands.length ? '<button type="button" class="btn btn-primary" data-arr-link>Привязать и отметить поступившей</button>' : '') + '</div>';
+    box.querySelector('.wtb-modal').innerHTML = html;
+    modalCloseButtons(box);
+    box.querySelectorAll('[data-arr-card] input').forEach(function (inp) {
+      inp.onchange = function () { box.querySelectorAll('[data-arr-card]').forEach(function (l) { l.classList.toggle('on', l.querySelector('input').checked); }); };
+    });
+    async function send(withLink) {
+      var body = { contract_item_id: Number(itemId) };
+      if (withLink) {
+        var pick = box.querySelector('input[name="wtb-arr-pick"]:checked');
+        if (!pick) return;
+        body.target_component_id = Number(pick.value);
+      }
+      box.querySelectorAll('.wtb-modal-f button').forEach(function (b) { b.disabled = true; });
+      try {
+        var res = successfulPost(await apiPost('/api/supply/what-to-buy/arrived', body));
+        closeWtbModal();
+        await refreshCurrent();
+        var linked = res.linked;
+        if (typeof showToast === 'function') showToast(linked ? 'Привязано к складу и отмечено «Пришло»' + (Number(linked.reserved_qty) > 0 ? ' · зарезервировано ' + fmt(linked.reserved_qty) : '') : 'Отмечено «Пришло»: позиция больше не в закупке', 'success');
+      } catch (e) {
+        box.querySelectorAll('.wtb-modal-f button').forEach(function (b) { b.disabled = false; });
+        var err = box.querySelector('[data-arr-error]');
+        if (err) { err.hidden = false; err.textContent = (e && e.message) || 'Не удалось отметить'; }
+      }
+    }
+    box.querySelector('[data-arr-only]').onclick = function () { send(false); };
+    var lb = box.querySelector('[data-arr-link]');
+    if (lb) lb.onclick = function () { send(true); };
+  }
+  function handleLinkClick(e) {
+    var b = e.target.closest('[data-wtb-link-stock],[data-wtb-arrived-mark]');
+    if (!b) return false;
+    e.preventDefault(); e.stopPropagation();
+    if (b.hasAttribute('data-wtb-arrived-mark')) { openArrivedModal(Number(b.getAttribute('data-wtb-arrived-mark'))); return true; }
+    var iid = Number(b.getAttribute('data-item')) || null;
+    var cid = Number(b.getAttribute('data-wtb-link-stock')) || null;
+    var row = iid ? findRowByItem(iid) : null;
+    var choices = null;
+    if (b.hasAttribute('data-sources')) {
+      try { choices = JSON.parse(b.getAttribute('data-sources')); } catch (x) { choices = null; }
+    }
+    openLinkModal({ sourceId: cid, itemId: b.hasAttribute('data-aggregate') ? null : iid, direct: b.hasAttribute('data-direct'),
+      name: b.getAttribute('data-name') || '', sku: b.getAttribute('data-sku') || '',
+      itemChoices: choices, itemLabel: row ? ((row.contract_number ? row.contract_number + ' · ' : '') + productName(row)) : '' });
+    return true;
   }
 })();
