@@ -492,14 +492,19 @@
     if (Number(ch.stock_available_to_reserve) > 0) action += '<button type="button" class="wtb-small-btn" data-wtb-reserve="' + row.contract_item_id + '" data-component="' + ch.component_id + '">Зарезервировать под этот заказ</button>';
     var warn = (ch.warnings || []).filter(function (w) { return w.code !== 'stale_inventory' && w.code !== 'in_stock_not_reserved'; });
     var stockQty = ch.stock_on_hand == null ? ch.stock_allocated : ch.stock_on_hand;
-    var stockNote = ch.stock_free == null ? '' : '<small>Свободно: ' + fmt(ch.stock_free) + '</small>';
-    stockNote += '<small>В резерве изделия: ' + fmt(ch.reserved_qty) + '</small>';
-    if (Number(ch.stock_available_to_reserve) > 0) stockNote += '<small>Доступно для изделия: ' + fmt(ch.stock_available_to_reserve) + '</small>';
+    var stockBits = [];
+    if (ch.stock_free != null) stockBits.push('Свободно: ' + fmt(ch.stock_free));
+    stockBits.push('Резерв: ' + fmt(ch.reserved_qty));
+    if (Number(ch.stock_available_to_reserve) > 0) stockBits.push('Доступно: ' + fmt(ch.stock_available_to_reserve));
+    var u = unit(ch.unit);
+    var needStock = '<div class="wtb-ns"><div class="wtb-ns-row"><span class="k">Нужно</span><b>' + fmt(ch.need) + '&nbsp;' + u + '</b></div>' +
+      '<div class="wtb-ns-row"><span class="k">Склад</span><b class="' + (Number(stockQty) > 0 ? 'ok' : 'zero') + '">' + fmt(stockQty) + '&nbsp;' + u + '</b></div>' +
+      '<div class="wtb-ns-sub">' + stockBits.join(' · ') + '</div></div>';
     return '<tr><td class="wtb-td-check">' + box + '</td><td class="nm" data-label="Комплектующее">' + _esc(ch.name || '—') +
       (ch.sku ? '<small>' + _esc(ch.sku) + '</small>' : '') + (ch.qty_required != null ? '<small>На изделие: ' + fmt(ch.qty_required) + ' ' + unit(ch.unit) + '</small>' : '') +
       (warn.length ? '<span class="wtb-inline-issue" title="' + _esc(warn.map(function (w) { return w.text || w.title; }).join('\n')) + '"><i class="ti ti-alert-triangle"></i> Проверить состав</span>' : '') +
       (Number(ch.issued_qty) && Number(ch.remaining_need) > 0 ? '<small>Выдано в работу ' + fmt(ch.issued_qty) + ' ' + unit(ch.unit) + '</small>' : '') +
-      '</td><td data-label="Нужно">' + fmt(ch.need) + '<small>' + unit(ch.unit) + '</small></td><td data-label="На складе">' + fmt(stockQty) + ' ' + unit(ch.unit) + stockNote +
+      '</td><td class="wtb-ns-cell" data-label="Нужно / склад">' + needStock +
       '</td><td data-label="В пути" class="wtb-num-wait">' + fmt(ch.in_transit_allocated) + '</td><td data-label="Купить" class="' + (ch.to_buy > 0 ? 'wtb-num-buy' : '') + '">' + fmt(ch.to_buy) +
       '</td><td class="wtb-sup-cell" data-label="Поставщик">' + supplierChip(line, !inBundle && can) +
       '</td><td class="wtb-actions-cell" data-label="Состояние"><span class="wtb-line-state ' + statusClass(ch.status) + '">' + _esc(lineStatus(row, ch)) + '</span><div class="wtb-line-actions">' + action + draftChips(ch.drafts) + '</div></td></tr>';
@@ -1123,6 +1128,7 @@
     else if (st.view === 'inactive_bom') html = renderInactiveBom();
     else html = renderContractOrProducts(st.view === 'contract' ? 'contract' : 'products');
     st.container.innerHTML = html;
+    syncOrderBar();
     bind();
     restoreFocus(focus);
     refreshShippingClock();
@@ -1136,6 +1142,20 @@
   function selectedLines() {
     var all = collectOrderable(currentItems());
     return all.filter(function (l) { return st.selected[l.key]; });
+  }
+  function syncOrderBar() {
+    var bar = document.querySelector('.wtb-orderbar.on');
+    if (!bar) return;
+    var root = bar.closest('.wtb-root');
+    if (!root) return;
+    var r = root.getBoundingClientRect();
+    bar.style.left = Math.max(8, r.left) + 'px';
+    bar.style.width = Math.min(r.width, window.innerWidth - 16) + 'px';
+  }
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function' && !window.__wtbBarSync) {
+    window.__wtbBarSync = 1;
+    window.addEventListener('resize', syncOrderBar);
+    window.addEventListener('scroll', syncOrderBar, true);
   }
   function orderBar(items) {
     var n = selectedLines().length;
@@ -1659,7 +1679,7 @@
   }
 
   function componentTable(row, children, inBundle) {
-    return '<table class="wtb-comp"><thead><tr><th></th><th>Комплектующее</th><th>Нужно</th><th>На складе</th><th>В пути</th><th>Купить</th><th>Поставщик</th><th>Действие</th></tr></thead><tbody>' + children.map(function (c) { return childRow(row, c, inBundle); }).join('') + '</tbody></table>';
+    return '<table class="wtb-comp"><thead><tr><th></th><th>Комплектующее</th><th class="wtb-th-ns">Нужно / склад</th><th>В пути</th><th>Купить</th><th>Поставщик</th><th>Действие</th></tr></thead><tbody>' + children.map(function (c) { return childRow(row, c, inBundle); }).join('') + '</tbody></table>';
   }
 
   function productComponents(row) {

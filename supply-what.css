@@ -467,6 +467,28 @@ table.wtb-comp .nm small{display:block;color:var(--wtb-light);font-weight:400;}
 table.wtb-comp td.wtb-sup-cell{text-align:left;max-width:none}
 @media (max-width:760px){.wtb-v311 table.wtb-comp td.wtb-sup-cell{grid-column:1/-1}}
 
+/* v2.46.332: объединённая колонка «Нужно / склад», шире «Поставщик», панель выбора всегда внизу экрана */
+.wtb-v311 table.wtb-comp:has(th.wtb-th-ns) th:nth-child(2){width:23%}
+.wtb-v311 table.wtb-comp th.wtb-th-ns{width:16%;text-align:left}
+.wtb-v311 table.wtb-comp:has(th.wtb-th-ns) th:nth-child(4),.wtb-v311 table.wtb-comp:has(th.wtb-th-ns) th:nth-child(5){width:7%}
+.wtb-v311 table.wtb-comp:has(th.wtb-th-ns) th:nth-child(6){width:21%;text-align:left}
+.wtb-v311 table.wtb-comp:has(th.wtb-th-ns) th:nth-child(7){width:auto;text-align:right}
+.wtb-v311 table.wtb-comp:has(th.wtb-th-ns) th:last-child{width:auto}
+table.wtb-comp td.wtb-ns-cell{text-align:left}
+.wtb-ns{display:flex;flex-direction:column;gap:2px;min-width:0}
+.wtb-ns-row{display:flex;align-items:baseline;justify-content:space-between;gap:8px;white-space:nowrap;line-height:1.35}
+.wtb-ns-row .k{font-size:11px;color:var(--wtb-light,#8a93a3)}
+.wtb-ns-row b{font-weight:600;color:#111827;font-variant-numeric:tabular-nums}
+.wtb-ns-row b.zero{color:#9ca3af;font-weight:500}.wtb-ns-row b.ok{color:#047857}
+.wtb-ns-sub{margin-top:3px;padding-top:3px;border-top:1px dashed #e5e7eb;font-size:10.5px;color:var(--wtb-light,#8a93a3);line-height:1.35;overflow-wrap:normal;word-break:normal}
+.wtb-v311 table.wtb-comp td.wtb-ns-cell{overflow-wrap:normal}
+.wtb-sup-cell{min-width:170px;max-width:none}
+.wtb-supchip{max-width:100%}
+.wtb-v311 table.wtb-comp td.wtb-sup-cell{overflow-wrap:normal}
+.wtb-root:has(.wtb-orderbar.on){padding-bottom:84px}
+.wtb-orderbar.on{position:fixed;bottom:12px;left:0;z-index:70;box-sizing:border-box;margin:0;
+  border:1px solid #cfdcec;box-shadow:0 10px 30px rgba(16,24,40,.18),0 2px 6px rgba(16,24,40,.08);background:rgba(255,255,255,.97);backdrop-filter:blur(6px)}
+@media(max-width:640px){.wtb-ns-row{justify-content:flex-start}.wtb-v311 table.wtb-comp td.wtb-ns-cell{grid-column:span 2}}
 /* v2.46.333: «По поставщикам» — свод к закупке по всем договорам */
 .wtb-v311 .wtb-seg button.on{background:var(--wtb-brand)}
 .wtb-root.wtb-loading{opacity:.55;pointer-events:none;transition:opacity .15s .15s}
