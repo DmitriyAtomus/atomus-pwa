@@ -16466,6 +16466,16 @@ function _fmtSupOrdTs(s) {
 }
 
 function renderSupplyOrderDetail(o) {
+  // v2.46.335: служебные пометки «Что закупить» в карточке заказа не показываем.
+  function supplyOrderVisibleComment(o, raw) {
+    let text = String(raw || '').replace(/\s*\[wtb-request[-:][^\]\n]*\]/g, '');
+    const sent = !!(o && (String(o.subject_used || '').trim() || String(o.to_email || '').trim()));
+    if (sent) text = text.replace(/\s*Письмо поставщику из CRM автоматически не отправлялось\.?/g, '');
+    return text.split('\n').map(l => l.replace(/\s+$/, '')).join('\n').trim();
+  }
+  function supplyOrderItemVisibleComment(comment) {
+    return String(comment || '').replace(/^\s*wtb:ci=\d+\s*(?:·\s*)?/, '').trim();
+  }
   const container = document.getElementById('sup-ord-detail');
   const canManage = canManageSupply();
   // v2.46.283: единая цепочка — позиции правятся до «Получено / Закрыт / Отменён»
@@ -16522,7 +16532,12 @@ function renderSupplyOrderDetail(o) {
   // Сведения о поставщике
   html += '<div class="detail-block">' +
     '<div class="detail-block-title"><i class="ti ti-truck-loading"></i> Поставщик' +
-      '<button class="btn btn-secondary btn-small" style="margin-left:auto;" onclick="openOrderThread(' + o.id + ')"><i class="ti ti-messages"></i> Переписка</button>' +
+      // v2.46.335: письмо поставщику / запрос счёта — стандартная форма превью письма
+      (canManage && (o.items || []).length > 0 && ['draft', 'sent', 'invoice_requested', 'awaiting_invoice'].includes(o.status)
+        ? '<button class="btn btn-primary btn-small ord-mail-btn" style="margin-left:auto;" onclick="sendSupplyOrderByEmail(' + o.id + ')" title="Отправить письмо поставщику / запросить счёт"><i class="ti ti-mail-forward"></i> ' +
+          ((String(o.subject_used || '').trim() || String(o.to_email || '').trim()) ? 'Отправить письмо ещё раз' : 'Отправить письмо / Запросить счёт') + '</button>'
+        : '') +
+      '<button class="btn btn-secondary btn-small"' + (canManage && (o.items || []).length > 0 && ['draft', 'sent', 'invoice_requested', 'awaiting_invoice'].includes(o.status) ? '' : ' style="margin-left:auto;"') + ' onclick="openOrderThread(' + o.id + ')"><i class="ti ti-messages"></i> Переписка</button>' +
       // v2.45.713: счёт прислала другая компания → заказ можно перевести на неё
       (canManage && !['received', 'cancelled'].includes(o.status)
         ? '<button class="btn btn-secondary btn-small" onclick="changeOrderSupplier(' + o.id + ')" title="Перевести заказ на другого поставщика"><i class="ti ti-switch-horizontal"></i> Сменить</button>'
@@ -16547,7 +16562,7 @@ function renderSupplyOrderDetail(o) {
     // v2.45.665: внешний статус поставки (из ЛК Всеинструментов)
     (o.ext_status ? '<div style="margin-top:10px;display:flex;align-items:center;gap:8px;background:#E7EEFB;border:1px solid #B9CCEF;color:#2749A0;border-radius:10px;padding:9px 12px;font-size:13.5px;font-weight:600;"><i class="ti ti-truck-delivery" style="font-size:16px;"></i> Поставка: ' + escapeHtml(o.ext_status) + (o.expected_date ? ' · придёт ' + escapeHtml(o.expected_date) : '') + '</div>' : '') +
     // пометку повтора из комментария вырезали — она уже наверху красным
-    ((dupO ? dupO.comment : o.comment) ? '<div class="detail-comment">' + escapeHtml(dupO ? dupO.comment : o.comment) + '</div>' : '') +
+    (supplyOrderVisibleComment(o, dupO ? dupO.comment : o.comment) ? '<div class="detail-comment">' + escapeHtml(supplyOrderVisibleComment(o, dupO ? dupO.comment : o.comment)) + '</div>' : '') +
     '</div>';
 
   // История переходов (только если есть хоть один таймстамп лайфцикла)
@@ -16745,7 +16760,7 @@ function renderSupplyOrderDetail(o) {
             oi.kit_parts.map(part => '<div class="oi-meta">' + escapeHtml(part.name) +
               ' · принято ' + _fmtQty(part.received_qty) + ' из ' + _fmtQty(oi.qty) +
               ' шт.</div>').join('') + '</details>' : '') +
-          (!isDraft && oi.comment ? '<div class="oi-comment">' + escapeHtml(oi.comment) + '</div>' : '') +
+          (!isDraft && supplyOrderItemVisibleComment(oi.comment) ? '<div class="oi-comment">' + escapeHtml(supplyOrderItemVisibleComment(oi.comment)) + '</div>' : '') +
         '</div>' +
         '<div class="oi-total">' + totalLine + '</div>' +
         (canEdit && o.status === 'draft' ? '<div class="oi-actions"><button class="btn-icon-warning" onclick="removeOrderItem(' + oi.id + ')" title="Убрать"><i class="ti ti-x"></i></button></div>' : '') +
@@ -19049,6 +19064,7 @@ const HELP_FAQ = [
 // Changelog — что нового, от свежего к старому
 // ВАЖНО: ПРИ КАЖДОМ РЕЛИЗЕ Atom CRM добавлять новую запись сюда — первой в массиве!
 const HELP_CHANGELOG = [
+  {version:'v2.46.335',date:'24.12.2026',title:'Заказ поставщику: письмо из сводного заказа',features:['После «Сформировать заказ разом» в «Что закупить → По поставщикам» сразу открывается стандартная форма письма поставщику с заполненными адресом, темой и списком позиций. Письмо уходит только после нажатия «Отправить».','В карточке заказа в блоке «Поставщик» появилась кнопка «Отправить письмо / Запросить счёт».','Служебные пометки [wtb-request-…] и wtb:ci=… в карточке заказа больше не показываются; после отправки письма скрывается фраза «Письмо поставщику из CRM автоматически не отправлялось».']},
   {version:'v2.46.334',date:'24.12.2026',title:'Что закупить: «Привязать к складу» и «Пришло»',features:['В строках «Что закупить» (по договорам и по поставщикам) есть кнопка «Привязать к складу»: поиск складской карточки с автоподбором, остаток «свободно / всего», замена во всех составах моделей или только в текущем изделии, архивация пустого дубля.','Покупные строки договора без состава тоже можно привязать к складской карточке — свободный остаток сразу резервируется под позицию.','Кнопка «Пришло» у покупных строк без состава: отметить позицию поступившей, а если на складе есть похожая карточка — привязать её и отметить поступившей.','Поиск складских карточек понимает размеры с «*», «×», «x» и «х»: 600*400 находит 600×400.']},
   {version:'v2.46.333',date:'24.12.2026',title:'Что закупить: режим «По поставщикам»',features:['Переключатель «По договорам / По поставщикам»: все позиции «Нужно купить» по активным договорам собраны по поставщикам, одинаковые комплектующие сложены в одну строку, видно, из какого договора и изделия они пришли.','Из отмеченных позиций создаётся один общий заказ поставщику, привязка к договорам и изделиям сохраняется, позиции сразу учитываются как «Заказано / В пути».','Готовый текст письма / запроса счёта, массовая отметка «Уже заказали» и назначение поставщика тем позициям, где его ещё нет.','«Общая закупка» переехала в меню «Ещё».']},
   {version:'v2.46.332',date:'23.12.2026',title:'Что закупить: колонка «Нужно / склад» и панель выбора внизу',features:['«Нужно» и «На складе» объединены в одну колонку: количество и единица в одну строку, ниже — Свободно · Резерв · Доступно','Колонка «Поставщик» шире — названия вроде «ООО ТД Электрика» видны целиком','Панель «Выбрано N · Назначить поставщика · Заказать выбранные» закреплена внизу экрана на длинных списках']},

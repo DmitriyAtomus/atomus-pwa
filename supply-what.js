@@ -1005,6 +1005,19 @@
         create.disabled = false; create.textContent = 'Повторить'; fail(e); return;
       }
       supUnselect(lines);
+      // v2.46.335: сразу открываем стандартную форму письма поставщику
+      // (та же, что у обычного заказа). Письмо уходит только по кнопке «Отправить».
+      if (typeof openExistingShoppingDraft === 'function' || typeof window.openExistingShoppingDraft === 'function') {
+        var openMail = typeof openExistingShoppingDraft === 'function' ? openExistingShoppingDraft : window.openExistingShoppingDraft;
+        var opened = false;
+        try { opened = await openMail(order.id); } catch (e) { opened = false; }
+        if (opened) {
+          if (box.isConnected) closeWtbModal();
+          if (typeof showToast === 'function') showToast('Заказ ' + (order.order_label || 'ORD-' + order.id) + ' создан. Проверьте письмо поставщику и нажмите «Отправить».', 'success');
+          try { await refreshCurrent(); } catch (e) { renderKeepScroll(); }
+          return;
+        }
+      }
       if (box.isConnected) {
         box.querySelector('.wtb-modal').innerHTML = '<div class="wtb-modal-h"><h3>Заказ ' + _esc(order.order_label) + ' создан</h3><button type="button" class="modal-close" data-wtb-close aria-label="Закрыть"><i class="ti ti-x"></i></button></div>' +
           '<div class="wtb-modal-lead">' + _esc(group.name) + ' · ' + positionText(rows.length) + ' (' + _esc(pickedTotal(rows)) + '). Позиции учтены как «Заказано / В пути» по каждому изделию. Поставщику ничего не отправлено.</div>' +
