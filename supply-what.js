@@ -436,6 +436,7 @@
     var sid = ov.supplier_id || l.supplier_id;
     if (sid) o.supplier_id = sid;
     if (ov.supplier_alias) o.supplier_alias = ov.supplier_alias;
+    if (l.bis) Object.assign(o, l.bis);      // v2.46.341: модель сплит-системы
     return o;
   }
 
@@ -793,6 +794,250 @@
       (total && on === total ? ' checked' : '') + (on && on < total ? ' data-part="1"' : '') + (total ? '' : ' disabled') + '></th><th>Комплектующее</th><th>Купить</th><th>Склад / В пути</th><th>Куда идёт</th><th>' +
       (none ? 'Поставщик' : 'Статус') + '</th></tr></thead><tbody>' + group.rows.map(function (r) { return supplierRow(r, none); }).join('') + '</tbody></table></div>';
   }
+  // ===== v2.46.341: конкретная сплит-система из прайса БИС для общей карточки «Наружный блок N» =====
+  // В заказ и письмо уходит выбранная модель, а привязка строки остаётся к общей карточке:
+  // закупка по договору закрывается, расчёт изделия не меняется.
+  var BIS_CATS = [['classic_onoff', 'Классические On/Off'], ['inverter', 'Инверторные'], ['semiprom_onoff', 'Полупром On/Off'], ['semiprom_inv', 'Полупром DC Inv'], ['multisplit', 'Мульти-сплит']];
+  var BIS_FORMS = [['wall', 'Настенная'], ['floor_ceil', 'Нап.-потолочная'], ['cassette', 'Кассетная'], ['column', 'Колонная'], ['duct', 'Канальная']];
+  var BIS_MANUAL = [['supplier_item_name', 'Модель', 'Например: XIGMA XGI-TX35RHA'], ['nc_kit', 'НС комплекта', 'НС-1496870'], ['nc_odu', 'НС наружного (ODU)', 'НС-1481137'], ['nc_idu', 'НС внутреннего (IDU)', 'НС-1481136'], ['price', 'Цена компл., ₽', 'Например: 30000']];
+  function bisState() {
+    return st.sup.bis || (st.sup.bis = { picks: {}, open: '', cat: '', form: '', q: '', manual: null, data: null, error: '', seq: 0, uploading: '', note: {} });
+  }
+  function rub(n) { return Number(n).toLocaleString('ru-RU', { maximumFractionDigits: 2 }).replace(/ /g, '\u00a0') + '\u00a0₽'; }
+  function outdoorBtu(row) {
+    var m = !row.bundle && /^\s*(?:общий\s+)?наружный\s+блок\s*(?:№\s*|нб\s*-?\s*)?(7|9|12|18|24|30|36|48|60)(?!\d|[.,]\d)/i.exec(row.name || '');
+    return m ? Number(m[1]) : null;
+  }
+  function isBisGroup(group) {
+    if (!group.id) return false;
+    var email = (st.supplierDir && st.supplierDir[Number(group.id)]) || '';
+    return Number(group.id) === 33 || /(^|[^а-яё])бис([^а-яё]|$)/i.test(group.name) || /breez/i.test(group.name + ' ' + email) || group.rows.some(outdoorBtu);
+  }
+  function bisPick(row) { return outdoorBtu(row) ? bisState().picks[row.id] || null : null; }
+  function bisCodes(m) {
+    return [['Компл.', m.nc_kit], ['ODU', m.nc_odu], ['IDU', m.nc_idu]].filter(function (x) { return x[1]; })
+      .map(function (x) { return x[0] + ': ' + x[1]; }).join(' · ');
+  }
+  function bisLabel(list, key) { return (list.filter(function (x) { return x[0] === key; })[0] || ['', ''])[1]; }
+  function bisFullName(m) {
+    var name = m.supplier_item_name;
+    if (!/^(сплит|наружн|внутренн|кондиц)/i.test(name)) name = 'Сплит-система ' + name;
+    return m.nc_kit && name.indexOf(m.nc_kit) < 0 ? name + ' (' + m.nc_kit + ')' : name;
+  }
+  // Поля строки для сервера. Для модели из прайса он сам берёт название и коды по id.
+  function bisLine(row, line) {
+    var m = bisPick(row);
+    if (!m) return line;
+    var bis = {};
+    ['supplier_item_name', 'nc_kit', 'nc_odu', 'nc_idu', 'odu_code', 'idu_code', 'bis_price_item_id'].forEach(function (k) { if (m[k]) bis[k] = m[k]; });
+    if (m.price != null) bis.unit_price = m.price;
+    return Object.assign({}, line, { bis: bis });
+  }
+  function bisEstimate(picked) {
+    var sum = 0, sets = 0, rest = [], unpriced = 0, bare = [];
+    picked.forEach(function (p) {
+      var qty = p.sources.reduce(function (n, s) { return n + s.buy; }, 0), m = bisPick(p.row);
+      if (outdoorBtu(p.row)) sets += qty; else rest.push({ unit: p.row.unit, qty: qty });
+      if (m && m.price != null) sum += qty * m.price;
+      else if (m) unpriced += 1;
+      if (outdoorBtu(p.row) && !m) bare.push(p.row.name);
+    });
+    return { sum: sum, sets: sets, rest: rest, unpriced: unpriced, bare: bare };
+  }
+  function bisPickerResults(row) {
+    var b = bisState(), d = b.data;
+    if (b.error) return '<div class="bis-empty bad">' + _esc(b.error) + ' <button type="button" class="wtb-link" data-bis-retry>Повторить</button></div>';
+    if (!d) return '<div class="bis-empty">Загружаем прайс…</div>';
+    if (!d.price_total) return '<div class="bis-empty">Прайс ещё не загружен. Нажмите «Загрузить / обновить прайс БИС (.xlsx)» вверху карточки или введите модель вручную.</div>';
+    var chosen = bisPick(row), date = d.updated_at ? new Date(String(d.updated_at).replace(' ', 'T') + 'Z').toLocaleDateString('ru-RU') : '';
+    var html = '<div class="bis-filters"><div class="bis-tabs" role="group" aria-label="Тип системы">' + BIS_CATS.filter(function (c) { return c[0] !== 'multisplit' || (d.categories || {})[c[0]]; }).map(function (c) {
+      var n = (d.categories || {})[c[0]] || 0;
+      return '<button type="button" class="' + (b.cat === c[0] ? 'on' : '') + '" data-bis-cat="' + c[0] + '" aria-pressed="' + (b.cat === c[0]) + '"' + (n ? '' : ' disabled') + '>' + c[1] + ' <small>' + n + '</small></button>';
+    }).join('') + '</div><div class="bis-chips" role="group" aria-label="Тип внутреннего блока">' + BIS_FORMS.map(function (f) {
+      var n = (d.unit_forms || {})[f[0]] || 0;
+      return '<button type="button" class="' + (b.form === f[0] ? 'on' : '') + '" data-bis-form="' + f[0] + '" aria-pressed="' + (b.form === f[0]) + '"' + (n ? '' : ' disabled') + '>' + f[1] + '</button>';
+    }).join('') + '</div></div>';
+    if (!d.items.length) return html + '<div class="bis-empty">Подходящих моделей нет. Измените поиск или введите модель вручную.</div>';
+    html += '<div class="bis-list"><table class="bis-table"><thead><tr><th>Модель и 3 НС-кода (комплект / ODU / IDU)</th><th>Тип блока</th><th>Мощность</th><th>Наличие</th><th class="r">Цена компл.</th><th class="r">Выбор</th></tr></thead><tbody>' +
+      d.items.map(function (m) {
+        var on = !!chosen && chosen.bis_price_item_id === m.id;
+        var stock = m.in_stock === 1 ? '<span class="bis-stock ok">' + _esc(m.stock_note || 'В наличии') + '</span>'
+          : m.in_stock === 0 ? '<span class="bis-stock wait">' + _esc(m.stock_note || 'Под заказ') + '</span>'
+          : '<span class="bis-stock" title="В прайсе БИС нет остатков">Уточнить</span>';
+        return '<tr class="' + (on ? 'on' : '') + '"><td data-label="Модель"><b>' + _esc(m.brand + ' ' + m.model) + '</b><small>' + _esc(bisCodes(m)) + '</small></td>' +
+          '<td data-label="Тип блока">' + _esc(bisLabel(BIS_FORMS, m.unit_form)) + '</td><td data-label="Мощность">' + (m.power_kw ? Number(m.power_kw).toLocaleString('ru-RU', { minimumFractionDigits: 2 }) + '&nbsp;кВт' : '—') + '</td>' +
+          '<td data-label="Наличие">' + stock + '</td><td class="r" data-label="Цена компл."><b>' + (m.price != null ? rub(m.price) : '—') + '</b></td>' +
+          '<td class="r"><button type="button" class="btn btn-small ' + (on ? 'btn-primary' : 'btn-secondary') + '" data-bis-choose="' + Number(m.id) + '" aria-pressed="' + on + '">' + (on ? '✓ Выбрано' : 'Выбрать') + '</button></td></tr>';
+      }).join('') + '</tbody></table></div>';
+    return html + '<div class="bis-meta">Показано: ' + d.items.length + (d.count > d.items.length ? ' из ' + d.count : '') + ' · всего в прайсе ' + d.price_total + (date ? ' · обновлён ' + date : '') + '</div>';
+  }
+  function bisPicker(row) {
+    var b = bisState(), btu = outdoorBtu(row);
+    var html = '<div class="bis-panel" data-bis-panel="' + _esc(row.id) + '"><div class="bis-head"><b>Окно выбора из прайса БИС для «' + _esc(row.name) + '» (авто-фильтр: ' + btu + ' BTU · сначала дешевле)</b>' +
+      '<input type="search" class="wtb-search" aria-label="Поиск по прайсу БИС" placeholder="Поиск: Xigma, Royal, НС-код..." value="' + _esc(b.q) + '" data-bis-q></div>' +
+      '<div data-bis-results>' + bisPickerResults(row) + '</div>';
+    if (!b.manual) html += '<button type="button" class="wtb-link bis-manual-open" data-bis-manual>Ввести вручную</button>';
+    else html += '<div class="bis-manual"><b>Модель вручную</b><div class="bis-fields">' + BIS_MANUAL.map(function (f) {
+      return '<label>' + f[1] + '<input type="text" data-bis-f="' + f[0] + '" placeholder="' + f[2] + '" value="' + _esc(b.manual[f[0]] || '') + '"' + (f[0] === 'price' ? ' inputmode="decimal"' : '') + '></label>';
+    }).join('') + '</div><div class="bis-manual-f"><span class="bis-error" role="alert" data-bis-error></span><button type="button" class="btn btn-secondary btn-small" data-bis-manual>Отмена</button><button type="button" class="btn btn-primary btn-small" data-bis-manual-save>Сохранить модель</button></div></div>';
+    return html + '</div>';
+  }
+  function bisRow(row) {
+    var btu = outdoorBtu(row), b = bisState(), m = bisPick(row), open = btu && b.open === row.id;
+    var picked = pickedSources(row).length, all = picked === row.sources.length && picked > 0;
+    var tags = sourceTags(row.sources, row.bundle && row.unit).map(function (t) {
+      return '<span class="wsp-tag" title="Договор ' + _esc(contractFull(t.row.contract_number)) + ' · ' + _esc(productName(t.row)) + '">' + _esc(t.label) + ' — <b>' + _esc(t.qty).replace(/ /g, '&nbsp;') + '</b></span>';
+    }).join('');
+    var drafts = {};
+    row.sources.forEach(function (s) { (s.line.drafts || []).forEach(function (d) { drafts[d.order_id || d.order_label] = d; }); });
+    var chips = draftChips(Object.keys(drafts).map(function (k) { return drafts[k]; }));
+    var kind = m && [bisLabel(BIS_FORMS, m.unit_form), bisLabel(BIS_CATS, m.category)].filter(Boolean).join(' · ');
+    var model = !btu ? '<div class="wsp-from"><div>' + tags + '</div></div>'
+      : m ? '<b>' + _esc(m.supplier_item_name) + '</b>' + (kind ? ' <span class="wsp-muted">(' + _esc(kind) + ')</span>' : '') + '<small>' + _esc(bisCodes(m) || 'НС-коды не указаны') + '</small>' +
+        '<button type="button" class="wtb-link bis-clear" data-bis-clear="' + _esc(row.id) + '">Сбросить модель</button>'
+      : '<span class="wsp-muted">Модель не выбрана</span>';
+    return '<tr class="' + (picked ? 'on' : '') + (open ? ' bis-opened' : '') + '"><td class="wsp-check"><input type="checkbox" aria-label="Выбрать ' + _esc(row.name) + '" data-wsp-row="' + _esc(row.id) + '"' +
+      (all ? ' checked' : '') + (picked && !all ? ' data-part="1"' : '') + (row.locked ? ' disabled' : '') + '></td>' +
+      '<td class="wsp-name" data-label="Комплектующее"><b>' + _esc(row.name) + '</b>' + (row.sku ? '<small>Арт.: ' + _esc(row.sku) + '</small>' : '') +
+        (row.bundle ? '<small>Заказывается целиком · ' + positionText(row.sources.length) + ' в составе</small>' : '') + (btu ? '<div class="wsp-from"><div>' + tags + '</div></div>' : '') + chips + supLinkCell(row) + '</td>' +
+      '<td class="wsp-buy" data-label="Купить"><b>' + fmt(row.buy) + '&nbsp;' + unit(row.unit) + '</b><small>Нужно: ' + fmt(row.need) + '</small><small>Склад: ' + fmt(row.stock) + ' · В пути: ' + fmt(row.transit) + '</small></td>' +
+      '<td class="bis-model" data-label="' + (btu ? 'Модель' : 'Куда идёт') + '">' + model + '</td>' +
+      '<td class="bis-act">' + (btu ? '<button type="button" class="btn btn-small ' + (open ? 'btn-primary' : 'btn-secondary') + '" data-bis-open="' + _esc(row.id) + '" aria-expanded="' + !!open + '">' + (open ? '▲ Закрыть прайс' : 'Выбрать из прайса') + '</button>'
+        : '<span class="wsp-muted">' + (row.sku ? 'Фикс. артикул' : '') + '</span>') + '</td>' +
+      '<td class="bis-sum r" data-label="Ориентир">' + (m && m.price != null ? '<b>' + rub(row.buy * m.price) + '</b><small>' + fmt(row.buy) + ' × ' + rub(m.price) + '</small>' : '<span class="wsp-muted">—</span>') + '</td></tr>' +
+      (open ? '<tr class="bis-panel-row"><td colspan="6">' + bisPicker(row) + '</td></tr>' : '');
+  }
+  function bisTable(group) {
+    var free = group.rows.filter(function (r) { return !r.locked; });
+    var total = free.reduce(function (n, r) { return n + r.sources.length; }, 0), on = free.reduce(function (n, r) { return n + pickedSources(r).length; }, 0);
+    var units = group.rows.filter(outdoorBtu).sort(function (a, b) { return outdoorBtu(a) - outdoorBtu(b); }), rest = group.rows.filter(function (r) { return !outdoorBtu(r); });
+    var part = function (title, rows) { return rows.length ? '<tr class="bis-part"><td colspan="6">' + title + '</td></tr>' + rows.map(bisRow).join('') : ''; };
+    return '<div class="wsp-scroll"><table class="wsp-table bis-main"><thead><tr><th class="wsp-check"><input type="checkbox" aria-label="Выбрать всё: ' + _esc(group.name) + '" title="Выбрать всё" data-wsp-all="' + group.key + '"' +
+      (total && on === total ? ' checked' : '') + (on && on < total ? ' data-part="1"' : '') + (total ? '' : ' disabled') + '></th><th>Комплектующее</th><th>Купить</th><th>Модель / куда идёт</th><th></th><th class="r">Ориентир</th></tr></thead><tbody>' +
+      part((rest.length ? '1. ' : '') + 'Наружные блоки / сплит-системы (в составе — общие, при заказе выбирается модель из прайса БИС)', units) +
+      part((units.length ? '2. Вентиляция и прочее (в том же сводном заказе)' : 'Вентиляция и прочее'), rest) + '</tbody></table></div>';
+  }
+  function bisUploadHtml(group) {
+    var b = bisState(), busy = b.uploading === group.key;
+    return '<button type="button" class="btn btn-secondary btn-small" data-bis-upload="' + group.key + '"' + (busy ? ' disabled' : '') + '>' + (busy ? 'Загружаем прайс…' : 'Загрузить / обновить прайс БИС (.xlsx)') + '</button>' +
+      '<input type="file" accept=".xlsx" multiple hidden data-bis-file="' + group.key + '" aria-label="Файл прайса БИС">';
+  }
+  function bisFootText(group, picked) {
+    var e = bisEstimate(picked), n = picked.length, inside = [];
+    if (e.sets) inside.push(fmt(e.sets) + ' сплит-систем');
+    if (e.rest.length) inside.push(sumByUnit(e.rest) + ' вентиляции и прочего');
+    return 'Отмечено позиций: <b>' + n + '</b> из ' + group.rows.length + (inside.length ? ' <span class="wsp-foot-note">(' + _esc(inside.join(' + ')) + ')</span>' : '') +
+      (e.sum ? ' · Ориентир по прайсу: <b class="bis-total">' + rub(e.sum) + '</b>' : '') +
+      (n && e.bare.length ? '<small class="bis-warn">Модель не выбрана: ' + _esc(e.bare.join(', ')) + '</small>' : '');
+  }
+  function bisOpenRow() {
+    var id = bisState().open, group = id && supGroup(id.split('|')[0]);
+    return group ? group.rows.filter(function (r) { return r.id === id; })[0] || null : null;
+  }
+  function bisDraw() {
+    var row = bisOpenRow(), box = st.container && st.container.querySelector('[data-bis-results]');
+    if (row && box) box.innerHTML = bisPickerResults(row);
+  }
+  // keep: пользователь сам нажал вкладку — не уводим его на другую
+  async function bisLoad(keep) {
+    var b = bisState(), row = bisOpenRow(), seq = ++b.seq;
+    if (!row) return;
+    var url = '/api/supply/bis-price?' + new URLSearchParams({ supplier_id: Number(row.id.slice(1).split('|')[0]), btu: outdoorBtu(row), category: b.cat, unit_form: b.form, q: b.q.trim() });
+    var data = null, error = '';
+    try { data = await apiGet(url); } catch (e) { error = 'Прайс не открылся: ' + ((e && e.message) || 'нет связи') + '.'; }
+    if (seq !== b.seq) return;
+    if (data && !data.items.length && data.price_total) {
+      // в текущей вкладке пусто — показываем первую, где модели есть
+      var has = function (list, counts) { return (list.filter(function (x) { return (counts || {})[x[0]]; })[0] || [''])[0]; };
+      var cat = b.cat, form = b.form;
+      if (!keep && !(data.categories || {})[b.cat]) { cat = has(BIS_CATS, data.categories); form = 'wall'; }
+      else form = has(BIS_FORMS, data.unit_forms);
+      if (cat && form && (cat !== b.cat || form !== b.form)) { b.cat = cat; b.form = form; return bisLoad(keep); }
+    }
+    b.data = data; b.error = error;
+    bisDraw();
+  }
+  function bisSetPick(row, model) {
+    var b = bisState();
+    b.picks[row.id] = model; b.open = ''; b.manual = null;
+    supSelect([row], true);            // выбранная модель сразу попадает в заказ
+  }
+  function handleBisClick(e) {
+    var el = e.target.closest('[data-bis-open],[data-bis-clear],[data-bis-cat],[data-bis-form],[data-bis-choose],[data-bis-manual],[data-bis-manual-save],[data-bis-retry],[data-bis-upload]');
+    if (!el) return !!e.target.closest('[data-bis-panel],[data-bis-file]');
+    var b = bisState(), row = bisOpenRow();
+    if (el.hasAttribute('data-bis-upload')) { st.container.querySelector('[data-bis-file="' + el.getAttribute('data-bis-upload') + '"]').click(); return true; }
+    if (el.hasAttribute('data-bis-open')) {
+      var id = el.getAttribute('data-bis-open'), opening = b.open !== id;
+      b.open = opening ? id : ''; b.q = ''; b.manual = null; b.data = null; b.error = '';
+      if (opening) { var was = b.picks[id] || {}; b.cat = was.category || 'classic_onoff'; b.form = was.unit_form || 'wall'; }
+      renderKeepScroll();
+      if (opening) bisLoad();
+    } else if (el.hasAttribute('data-bis-clear')) { delete b.picks[el.getAttribute('data-bis-clear')]; renderKeepScroll(); }
+    else if (el.hasAttribute('data-bis-cat')) { b.cat = el.getAttribute('data-bis-cat'); b.form = b.form || 'wall'; bisDraw(); bisLoad(true); }
+    else if (el.hasAttribute('data-bis-form')) { b.form = el.getAttribute('data-bis-form'); bisDraw(); bisLoad(true); }
+    else if (el.hasAttribute('data-bis-retry')) { b.error = ''; b.data = null; bisDraw(); bisLoad(true); }
+    else if (el.hasAttribute('data-bis-manual')) { b.manual = b.manual ? null : {}; renderKeepScroll(); }
+    else if (row && el.hasAttribute('data-bis-choose')) {
+      var item = ((b.data || {}).items || []).filter(function (m) { return m.id === Number(el.getAttribute('data-bis-choose')); })[0];
+      if (item) bisSetPick(row, { bis_price_item_id: item.id, supplier_item_name: item.model.toLowerCase().indexOf(item.brand.toLowerCase()) === 0 ? item.model : item.brand + ' ' + item.model,
+        nc_kit: item.nc_kit, nc_odu: item.nc_odu, nc_idu: item.nc_idu, odu_code: item.odu_code, idu_code: item.idu_code, price: item.price, category: item.category, unit_form: item.unit_form });
+    } else if (row && el.hasAttribute('data-bis-manual-save')) {
+      var f = b.manual || {}, model = { supplier_item_name: String(f.supplier_item_name || '').trim(), price: null }, error = '';
+      if (!model.supplier_item_name) error = 'Укажите модель';
+      ['nc_kit', 'nc_odu', 'nc_idu'].forEach(function (k) {
+        var raw = String(f[k] || '').trim(), code = /^(?:[HН][CС])?[\s-]*(\d{6,8})$/i.exec(raw);
+        if (raw && !code) error = error || 'НС-код должен выглядеть как НС-1496870';
+        model[k] = code ? 'НС-' + code[1] : null;
+      });
+      var price = String(f.price || '').replace(/[\s\u00a0₽]/g, '').replace(',', '.');
+      if (price && !(Number(price) >= 0)) error = error || 'Цена должна быть числом';
+      else if (price) model.price = Number(price);
+      if (error) st.container.querySelector('[data-bis-error]').textContent = error;
+      else bisSetPick(row, model);
+    }
+    return true;
+  }
+  async function bisUpload(key, files) {
+    var b = bisState(), group = supGroup(key), done = [], failed = [];
+    if (!group || !files.length || b.uploading) return;
+    b.uploading = key; b.note[key] = ''; renderKeepScroll();
+    for (var i = 0; i < files.length; i++) {
+      var form = new FormData();
+      form.append('supplier_id', String(group.id)); form.append('file', files[i], files[i].name);
+      try {
+        var token = (typeof TOKEN_KEY !== 'undefined' && localStorage.getItem(TOKEN_KEY)) || '';
+        var resp = await fetch((typeof API_BASE !== 'undefined' ? API_BASE : '') + '/api/supply/bis-price/upload', { method: 'POST', headers: { Authorization: 'Bearer ' + token }, body: form });
+        var data = await resp.json().catch(function () { return {}; });
+        if (!resp.ok || !data.ok) throw new Error(data.message || 'ошибка сервера ' + resp.status);
+        done.push(data);
+      } catch (e) { failed.push(files[i].name + ': ' + ((e && e.message) || 'не загружен')); }
+    }
+    b.uploading = '';
+    if (done.length) {
+      var brands = {}, sum = function (k) { return done.reduce(function (n, d) { return n + (Number(d[k]) || 0); }, 0); };
+      done.forEach(function (d) { Object.keys(d.brands || {}).forEach(function (x) { brands[x] = 1; }); });
+      b.note[key] = 'Загружено моделей: ' + (sum('imported') + sum('updated')) + ' (' + Object.keys(brands).join(', ') + ')';
+      if (typeof showToast === 'function') showToast('Прайс БИС обновлён: новых ' + sum('imported') + ', обновлено ' + sum('updated'), 'success');
+    }
+    if (failed.length && typeof showToast === 'function') showToast('Не загружено — ' + failed.join('; '), 'error');
+    renderKeepScroll();
+    if (b.open) bisLoad();
+  }
+  function bindBis(root) {
+    var timer;
+    root.addEventListener('input', function (e) {
+      var b = bisState(), field = e.target.getAttribute('data-bis-f');
+      if (field) { (b.manual || (b.manual = {}))[field] = e.target.value; return; }
+      if (!e.target.hasAttribute('data-bis-q')) return;
+      b.q = e.target.value || '';
+      clearTimeout(timer); timer = setTimeout(function () { bisLoad(); }, 250);
+    });
+    root.addEventListener('change', function (e) {
+      var key = e.target.getAttribute('data-bis-file');
+      if (key) { var files = Array.from(e.target.files || []); e.target.value = ''; bisUpload(key, files); }
+    });
+  }
   function ensureSupplierDir() {
     if (st.supplierDir || st.supplierDirLoading || st.supplierDirFailed) return;
     st.supplierDirLoading = true;
@@ -833,19 +1078,19 @@
     return '<span class="wsp-buytotal"><b>' + group.rows.length + ' поз.</b><span class="wsp-buyqty"> · ' + _esc(sumByUnit(group.rows.map(function (r) { return { unit: r.unit, qty: r.buy }; }))) + '</span></span>';
   }
   function supplierCard(group) {
-    var open = supOpen(group), picked = pickedRows(group), n = picked.length, origin = originText(group.rows);
-    var html = '<section class="wsp-card' + (open ? ' open' : '') + '" data-wsp-group="' + group.key + '"><div class="wsp-head" data-wsp-toggle="' + group.key + '">' +
+    var open = supOpen(group), picked = pickedRows(group), n = picked.length, origin = originText(group.rows), bis = isBisGroup(group);
+    var html = '<section class="wsp-card' + (bis ? ' bis' : '') + (open ? ' open' : '') + '" data-wsp-group="' + group.key + '"><div class="wsp-head" data-wsp-toggle="' + group.key + '">' +
       '<div class="wsp-c-name"><button type="button" class="wsp-title" aria-expanded="' + open + '" data-wsp-title="' + group.key + '"><span class="wsp-arrow" aria-hidden="true">' + (open ? '▼' : '▶') + '</span><span class="wsp-name-text" title="' + _esc(group.name) + '">' + _esc(group.name) + '</span></button>' +
       supplierEmailHtml(group) + '</div>' +
       '<div class="wsp-c-contracts" data-label="Договоры">' + contractChips(group) + '</div>' +
       '<div class="wsp-c-buy" data-label="К закупке" title="' + _esc(origin) + '">' + buySummary(group) + '<span class="wsp-sr"> к закупке</span></div>' +
-      '<div class="wsp-actions"><button type="button" class="btn btn-small wsp-toggle-btn' + (open ? ' on' : ' btn-secondary') + '" data-wsp-expand="' + group.key + '" aria-expanded="' + open + '">' + (open ? 'Свернуть' : 'Раскрыть') + '</button></div></div>';
+      '<div class="wsp-actions">' + (open && bis ? bisUploadHtml(group) : '') + '<button type="button" class="btn btn-small wsp-toggle-btn' + (open ? ' on' : ' btn-secondary') + '" data-wsp-expand="' + group.key + '" aria-expanded="' + open + '">' + (open ? 'Свернуть' : 'Раскрыть') + '</button></div></div>';
     if (open) {
-      html += supplierTable(group) + '<div class="wsp-foot"><div class="wsp-foot-text">Отмечено позиций: <b>' + n + '</b> из ' + group.rows.length +
-        (n ? ' <span class="wsp-foot-note">(' + _esc(pickedTotal(picked)) + ') — 1 общий заказ поставщику «' + _esc(group.name) + '»</span>' : '') + '</div><div class="wsp-actions">' +
+      html += (bis && bisState().note[group.key] ? '<div class="bis-note" role="status">' + _esc(bisState().note[group.key]) + '</div>' : '') + (bis ? bisTable(group) : supplierTable(group)) + '<div class="wsp-foot"><div class="wsp-foot-text">' + (bis ? bisFootText(group, picked) : 'Отмечено позиций: <b>' + n + '</b> из ' + group.rows.length +
+        (n ? ' <span class="wsp-foot-note">(' + _esc(pickedTotal(picked)) + ') — 1 общий заказ поставщику «' + _esc(group.name) + '»</span>' : '')) + '</div><div class="wsp-actions">' +
         '<button type="button" class="btn btn-secondary btn-small" data-wsp-letter="' + group.key + '"><i class="ti ti-mail"></i> Текст письма</button>' +
         '<button type="button" class="btn btn-secondary btn-small" data-wsp-recorded="' + group.key + '"' + (n ? '' : ' disabled') + '>Отметить «Уже заказали»</button>' +
-        '<button type="button" class="btn btn-primary btn-small" data-wsp-order="' + group.key + '"' + (n ? '' : ' disabled') + '>Сформировать заказ и письмо (' + n + ')</button></div></div>';
+        '<button type="button" class="btn btn-primary btn-small" data-wsp-order="' + group.key + '"' + (n ? '' : ' disabled') + '>Сформировать ' + (bis ? 'единый ' : '') + 'заказ и письмо (' + n + ')</button></div></div>';
     }
     return html + '</section>';
   }
@@ -901,6 +1146,7 @@
   }
   function supUnselect(lines) { lines.forEach(function (l) { delete st.sup.sel[l.key]; }); }
   function handleSupplierClick(e) {
+    if (handleBisClick(e)) return true;
     var sortBtn = e.target.closest('[data-wsp-sort]');
     if (sortBtn) { st.sup.sort = sortBtn.getAttribute('data-wsp-sort') === 'alpha' ? 'alpha' : 'size'; renderKeepScroll(); return true; }
     var b = e.target.closest('[data-wsp-expand],[data-wsp-letter],[data-wsp-order],[data-wsp-recorded],[data-wsp-assign],[data-wsp-assign-row],[data-wsp-none]');
@@ -941,12 +1187,13 @@
       openLetter(group.name, picked.length ? picked : group.rows.map(function (r) { return { row: r, sources: r.sources }; }), !picked.length);
     } else if (b.hasAttribute('data-wsp-order')) startSupplierOrder(group, picked).catch(actionError);
     else {
-      var recorded = picked.flatMap(function (p) { return p.sources.map(function (s) { return recordedLine(s.row, s.child); }).filter(Boolean); });
+      var recorded = picked.flatMap(function (p) { return p.sources.map(function (s) { var l = recordedLine(s.row, s.child); return l && bisLine(p.row, l); }).filter(Boolean); });
       if (recorded.length) startRecorded(recorded, function () { supUnselect(recorded); }).catch(actionError);
     }
     return true;
   }
   function bindSuppliers(root) {
+    bindBis(root);
     root.querySelectorAll('[data-part]').forEach(function (el) { el.indeterminate = true; });
     root.addEventListener('change', function (e) {
       var el = e.target;
@@ -962,15 +1209,15 @@
   function focusSnapshot() {
     var el = document.activeElement;
     if (!el || !st.container || !st.container.contains || !st.container.contains(el)) return null;
-    var search = el.hasAttribute('data-wsp-search'), keyboard = false;
+    var search = el.hasAttribute('data-wsp-search') || el.hasAttribute('data-bis-q') || el.hasAttribute('data-bis-f'), keyboard = false;
     try { keyboard = el.matches(':focus-visible'); } catch (e) {}
     if (!search && !keyboard) return null;
-    var attr = ['data-wsp-search', 'data-wsp-contract', 'data-wsp-row', 'data-wsp-all', 'data-wsp-title', 'data-wtb-view'].filter(function (a) { return el.hasAttribute(a); })[0];
+    var attr = ['data-wsp-search', 'data-bis-q', 'data-bis-f', 'data-bis-open', 'data-wsp-contract', 'data-wsp-row', 'data-wsp-all', 'data-wsp-title', 'data-wtb-view'].filter(function (a) { return el.hasAttribute(a); })[0];
     return attr ? { attr: attr, value: el.getAttribute(attr), from: search ? el.selectionStart : null, to: search ? el.selectionEnd : null } : null;
   }
   function restoreFocus(snap) {
     if (!snap) return;
-    var el = Array.from(st.container.querySelectorAll('[' + snap.attr + ']')).filter(function (x) { return x.getAttribute(snap.attr) === snap.value || snap.from != null; })[0];
+    var el = Array.from(st.container.querySelectorAll('[' + snap.attr + ']')).filter(function (x) { return x.getAttribute(snap.attr) === snap.value; })[0];
     if (!el) return;
     el.focus({ preventScroll: true });
     if (snap.from != null) el.setSelectionRange(snap.from, snap.to);
@@ -978,9 +1225,10 @@
 
   function letterText(picked, details) {
     var lines = picked.map(function (p, i) {
+      var model = bisPick(p.row);
       var parts = p.row.bundle ? p.sources.map(function (s) { return { name: s.line.name, qty: s.buy, unit: s.unit }; }) : null;
       var total = p.sources.reduce(function (n, s) { return n + s.buy; }, 0);
-      var text = (i + 1) + '. ' + p.row.name + (p.row.sku ? ', арт. ' + p.row.sku : '') + (parts ? ':' : ' — ' + fmt(total) + ' ' + p.row.unit);
+      var text = (i + 1) + '. ' + (model ? bisFullName(model) + ' — ' + fmt(total) + ' компл.' : p.row.name + (p.row.sku ? ', арт. ' + p.row.sku : '') + (parts ? ':' : ' — ' + fmt(total) + ' ' + p.row.unit));
       if (parts) {
         var merged = {};
         parts.forEach(function (x) { var k = x.name + '|' + x.unit; (merged[k] = merged[k] || { name: x.name, unit: x.unit, qty: 0 }).qty += x.qty; });
@@ -1025,7 +1273,8 @@
       // в заказ идёт остаток без черновиков, поэтому и таблетки показывают его же
       return { row: p.row, qty: qty, sources: sources.map(function (s) { return Object.assign({}, s, { buy: s.line.qty }); }) };
     }).filter(function (p) { return p.sources.length; });
-    var lines = rows.flatMap(function (p) { return p.sources.map(function (s) { return s.line; }); });
+    var lines = rows.flatMap(function (p) { return p.sources.map(function (s) { return bisLine(p.row, s.line); }); });
+    var bis = isBisGroup(group), estimate = bisEstimate(rows);
     if (!lines.length) throw new Error('Все отмеченные позиции уже лежат в черновиках заказов. Оформите их из раздела «Заказы».');
     var payload = lines.map(function (l) { return linePayload(l, { supplier_id: group.id }); });
     var encoded, requestId;
@@ -1033,10 +1282,13 @@
       '<div class="wtb-modal-lead">1 общий заказ в разделе «Заказы»: ' + positionText(rows.length) + ' (' + _esc(pickedTotal(rows)) + ') с привязкой к ' + _esc(originText(rows)) +
       '. После создания позиции перейдут в «Заказано / В пути». Письмо поставщику автоматически не отправляется.</div><div class="wtb-modal-b">' +
       '<div class="wsp-order-lines">' + rows.map(function (p) {
-        return '<div class="wsp-order-line"><div><b>' + _esc(p.row.name) + '</b>' + (p.row.sku ? '<small>Арт.: ' + _esc(p.row.sku) + '</small>' : '') + '<div class="wsp-from"><div>' +
+        var model = bisPick(p.row);
+        return '<div class="wsp-order-line"><div><b>' + _esc(model ? bisFullName(model) : p.row.name) + '</b>' + (model ? '<small>' + _esc(p.row.name) + ' · ' + _esc(bisCodes(model)) + '</small>' : p.row.sku ? '<small>Арт.: ' + _esc(p.row.sku) + '</small>' : '') + '<div class="wsp-from"><div>' +
           sourceTags(p.sources, p.row.bundle && p.row.unit).map(function (t) { return '<span class="wsp-tag">' + _esc(t.label) + ' — <b>' + _esc(t.qty) + '</b></span>'; }).join('') +
-          '</div></div></div><strong>' + fmt(p.qty) + '&nbsp;' + unit(p.row.unit) + '</strong></div>';
+          '</div></div></div><strong>' + fmt(p.qty) + '&nbsp;' + (model ? 'компл.' : unit(p.row.unit)) + '</strong></div>';
       }).join('') + '</div>' +
+      (estimate.sum ? '<div class="bis-modal-sum">Ориентир по прайсу: <b>' + rub(estimate.sum) + '</b></div>' : '') +
+      (estimate.bare.length ? '<div class="wsp-note">Модель не выбрана: ' + _esc(estimate.bare.join(', ')) + '. В письме останется общее название.</div>' : '') +
       (skipped.length ? '<div class="wsp-note">Уже в черновиках, в этот заказ не войдёт: ' + _esc(skipped.join('; ')) + '</div>' : '') +
       '<label class="wtb-field wsp-date">Ожидаемая поставка · необязательно<input type="date" data-wsp-date></label>' +
       '<div data-wsp-existing></div><div class="wtb-action-error" role="alert" data-wsp-error hidden></div></div>' +
@@ -1079,7 +1331,13 @@
           return;
         }
       }
-      if (box.isConnected) {
+      rows.forEach(function (p) { delete bisState().picks[p.row.id]; });
+      // БИС: сразу показываем письмо — модели и НС-коды подставил сервер. Отправляет его человек.
+      var shown = bis && box.isConnected && typeof openExistingShoppingDraft === 'function' && await openExistingShoppingDraft(order.id);
+      if (shown) {
+        if (box.isConnected) closeWtbModal();
+        if (typeof showToast === 'function') showToast('Заказ ' + order.order_label + ' создан. Письмо поставщику ещё не отправлено', 'success');
+      } else if (box.isConnected) {
         box.querySelector('.wtb-modal').innerHTML = '<div class="wtb-modal-h"><h3>Заказ ' + _esc(order.order_label) + ' создан</h3><button type="button" class="modal-close" data-wtb-close aria-label="Закрыть"><i class="ti ti-x"></i></button></div>' +
           '<div class="wtb-modal-lead">' + _esc(group.name) + ' · ' + positionText(rows.length) + ' (' + _esc(pickedTotal(rows)) + '). Позиции учтены как «Заказано / В пути» по каждому изделию. Поставщику ничего не отправлено.</div>' +
           '<div class="wtb-modal-f"><button type="button" class="btn btn-secondary" data-wtb-close>Закрыть</button><button type="button" class="btn btn-secondary" data-wsp-after-letter>Текст письма</button>' +

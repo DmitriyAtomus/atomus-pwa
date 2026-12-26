@@ -18219,6 +18219,12 @@
   .si-recon-group.bad  .si-recon-group-title { color: #8C2A2A; }
   .si-recon-group.warn .si-recon-group-title { color: #854F0B; }
   .si-recon-group.good .si-recon-group-title { color: #14664B; }
+  /* v2.46.341: блоки сплит-систем БИС в приёмке УПД */
+  .si-recon-group.info .si-recon-group-title { color: #075985; }
+  .si-bis-badge { display: inline-block; margin: 4px 0 2px; padding: 2px 9px; border-radius: 6px; font-size: 11.5px; font-weight: 600; line-height: 1.45; }
+  .si-bis-badge.odu { background: #DCFCE7; color: #166534; }
+  .si-bis-badge.idu { background: #E0F2FE; color: #075985; }
+  .op-bis-line { margin: -2px 0 0 32px; font-size: 11.5px; color: var(--text-light); }
   .si-recon-toggle {
     margin-left: auto; font-weight: 500; text-transform: none;
     letter-spacing: 0; color: var(--text-faint); text-decoration: underline;

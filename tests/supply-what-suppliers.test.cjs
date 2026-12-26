@@ -98,6 +98,6 @@ test('v2.46.337: «Сначала крупные» сортирует по чи�
  assert.deepEqual(plain(h.supplierGroups().groups.map(g=>g.name)),['Акация','Берёза','Ясень']);
  assert.doesNotMatch(h.renderSuppliers(),/Нет email/);
 });
-test('v2.46.340: версия',()=>{
- assert.equal(JSON.parse(fs.readFileSync(path.join(__dirname,'../version.json'),'utf8')).version,'v2.46.340');
+test('v2.46.341: версия',()=>{
+ assert.equal(JSON.parse(fs.readFileSync(path.join(__dirname,'../version.json'),'utf8')).version,'v2.46.341');
 });
