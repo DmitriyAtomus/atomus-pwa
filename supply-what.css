@@ -603,3 +603,62 @@ button.wsp-badge.orange.count:disabled{background:#fff;border-color:var(--wtb-bo
   #wtb-order-modal .wtb-ls-item{grid-template-columns:22px minmax(0,1fr) auto;}
   #wtb-order-modal .wtb-ls-cat,#wtb-order-modal .wtb-ls-sup{grid-column:2;}
 }
+
+/* v2.46.337: редизайн «По поставщикам» — жёсткая 4-колоночная сетка */
+.wsp-sort{display:inline-flex;flex:none;background:#fff;border:1px solid var(--wtb-border);border-radius:10px;overflow:hidden;height:42px}
+.wsp-sort button{border:0;background:transparent;padding:0 14px;font:inherit;font-size:13px;font-weight:600;color:var(--wtb-mid);cursor:pointer;white-space:nowrap}
+.wsp-sort button+button{border-left:1px solid var(--wtb-border)}
+.wsp-sort button.on{background:var(--wtb-brand);color:#fff}
+.wsp-list{border:1px solid var(--wtb-border);border-radius:12px;background:#fff;overflow:hidden}
+.wsp-cols,.wsp-list .wsp-head{display:grid;grid-template-columns:minmax(220px,2.2fr) minmax(110px,0.9fr) minmax(150px,1.1fr) 150px;gap:12px;align-items:center;padding:12px 16px}
+.wsp-cols{padding-top:10px;padding-bottom:10px;background:#f7f8fb;border-bottom:1px solid var(--wtb-border);font-size:11.5px;font-weight:600;color:var(--wtb-light);text-transform:uppercase;letter-spacing:.03em}
+.wsp-cols .r{text-align:right}
+.wsp-list .wsp-card{margin:0;border:0;border-radius:0;box-shadow:none;border-bottom:1px solid var(--wtb-border)}
+.wsp-list .wsp-card:last-child{border-bottom:0}
+.wsp-list .wsp-card.open{background:#f8fafc}
+.wsp-list .wsp-card.open>.wsp-head{background:#f3f6fa}
+.wsp-list .wsp-head{min-height:60px;cursor:pointer}
+.wsp-list .wsp-head:hover{background:#f8fafc}
+.wsp-c-name{min-width:0}
+.wsp-list .wsp-title{display:flex;align-items:center;gap:8px;width:100%;max-width:100%;min-width:0;padding:0;border:0;background:none;color:var(--wtb-text);text-align:left;font:inherit;font-size:14.5px;font-weight:650;line-height:1.3;cursor:pointer}
+.wsp-list .wsp-arrow{flex:none;width:12px;font-size:10px;color:var(--wtb-light)}
+.wsp-name-text{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wsp-mail{display:block;margin:2px 0 0 20px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;color:var(--wtb-light)}
+.wsp-mail.none{color:#b26a00;font-weight:600}
+.wsp-mail.preview{color:#7a5a35}
+.wsp-c-contracts,.wsp-c-buy{min-width:0}
+.wsp-contracts{display:flex;flex-wrap:wrap;gap:6px;min-width:0}
+.wsp-contract{display:inline-block;max-width:100%;padding:2px 8px;border:1px solid var(--wtb-border);border-radius:6px;background:#fff;color:var(--wtb-mid);font-size:12px;font-weight:500;line-height:1.4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wsp-buytotal{font-size:13px;color:var(--wtb-text);white-space:nowrap}
+.wsp-buytotal b{font-weight:650}
+.wsp-buyqty{color:var(--wtb-light)}
+.wsp-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.wsp-list .wsp-actions{display:flex;justify-content:flex-end;gap:8px;margin-left:0;min-width:0;cursor:default}
+.wsp-toggle-btn{min-width:104px;justify-content:center}
+.wsp-toggle-btn.on{background:var(--wtb-brand);border-color:var(--wtb-brand);color:#fff}
+.wsp-list .wsp-card.none{background:#fffaf3}
+.wsp-list .wsp-card.none>.wsp-head{background:#fffaf3}
+.wsp-list .wsp-card.none .wsp-c-buy .wsp-badge{white-space:normal;max-width:100%}
+.wsp-list .wsp-scroll{background:#fff}
+.wsp-list .wsp-foot .wsp-actions{flex-wrap:wrap}
+.wsp-foot-note{color:var(--wtb-light)}
+@media(max-width:900px){
+  .wsp-cols{display:none}
+  .wsp-list .wsp-head{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"name actions" "contracts buy";gap:8px 10px;padding:12px 14px}
+  .wsp-c-name{grid-area:name}
+  .wsp-c-contracts{grid-area:contracts}
+  .wsp-c-buy{grid-area:buy;text-align:right}
+  .wsp-list .wsp-head>.wsp-actions{grid-area:actions;flex:none;margin-left:0}
+  .wsp-toggle-btn{min-width:0}
+  .wsp-list .wsp-card.none .wsp-actions .btn{white-space:normal}
+}
+@media(max-width:760px){
+  .wsp-sort{flex:1 1 100%;height:40px}
+  .wsp-sort button{flex:1}
+  .wsp-list .wsp-foot .wsp-actions{width:100%}
+  .wsp-list .wsp-foot .wsp-actions .btn{flex:1 1 auto}
+}
+@media(max-width:420px){
+  .wsp-list .wsp-head{grid-template-columns:minmax(0,1fr) auto}
+  .wsp-buytotal{white-space:normal}
+}

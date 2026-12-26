@@ -25,7 +25,9 @@
     refreshSeq: 0,
     shippingTimer: null,
     // «По поставщикам»: переживает переключение вида и фоновое обновление
-    sup: { contractId: '', q: '', open: {}, found: {}, sel: {}, details: false }
+    sup: { contractId: '', q: '', open: {}, found: {}, sel: {}, details: false, sort: 'size' },
+    // Справочник поставщиков (/api/suppliers) — только ради email в строке поставщика.
+    supplierDir: null, supplierDirLoading: false, supplierDirFailed: false
   };
 
   // Поставщик, назначенный вручную в «Что закупить», хранится в БД CRM
@@ -701,7 +703,13 @@
       }
       g.rows.sort(function (a, b) { return a.name.localeCompare(b.name, 'ru'); });
       return g.rows.length;
-    }).sort(function (a, b) { return a.name.localeCompare(b.name, 'ru'); });
+    });
+    var alpha = function (a, b) { return a.name.localeCompare(b.name, 'ru', { sensitivity: 'base' }); };
+    var qty = function (g) { return g.rows.reduce(function (n, r) { return n + (Number(r.buy) || 0); }, 0); };
+    // «Сначала крупные» — по числу позиций к закупке, при равенстве по количеству, затем по алфавиту.
+    list.sort(st.sup.sort === 'alpha' ? alpha : function (a, b) {
+      return (b.rows.length - a.rows.length) || (qty(b) - qty(a)) || alpha(a, b);
+    });
     return { groups: list.filter(function (g) { return g.id; }), none: list.filter(function (g) { return !g.id; })[0] || null };
   }
   function pickedSources(row) {
@@ -770,10 +778,10 @@
       (all ? ' checked' : '') + (picked && !all ? ' data-part="1"' : '') + (row.locked ? ' disabled' : '') + '></td>' +
       '<td class="wsp-name" data-label="Комплектующее"><b>' + _esc(row.name) + '</b>' + (row.sku ? '<small>Арт.: ' + _esc(row.sku) + '</small>' : '') +
         (row.bundle ? '<small>Заказывается целиком · ' + positionText(row.sources.length) + ' в составе</small>' : '') + supLinkCell(row) + '</td>' +
-      '<td class="wsp-buy" data-label="Купить всего"><b>' + fmt(row.buy) + '&nbsp;' + unit(row.unit) + '</b></td>' +
-      '<td class="wsp-need" data-label="Нужно / склад"><span>Нужно: ' + fmt(row.need) + '&nbsp;' + unit(row.unit) + '</span>' +
+      '<td class="wsp-buy" data-label="Купить"><b>' + fmt(row.buy) + '&nbsp;' + unit(row.unit) + '</b></td>' +
+      '<td class="wsp-need" data-label="Склад / В пути"><span>Нужно: ' + fmt(row.need) + '&nbsp;' + unit(row.unit) + '</span>' +
         '<small title="Выделено под эти изделия"><span>На складе:&nbsp;' + fmt(row.stock) + '</span> · <span>В пути:&nbsp;' + fmt(row.transit) + '</span></small></td>' +
-      '<td class="wsp-from" data-label="Откуда прилетело"><div>' + sourceTags(row.sources, row.bundle && row.unit).map(function (t) {
+      '<td class="wsp-from" data-label="Куда идёт"><div>' + sourceTags(row.sources, row.bundle && row.unit).map(function (t) {
         return '<span class="wsp-tag" title="Договор ' + _esc(contractFull(t.row.contract_number)) + ' · ' + _esc(productName(t.row)) + '">' + _esc(t.label) + ' — <b>' + _esc(t.qty).replace(/ /g, '&nbsp;') + '</b></span>';
       }).join('') + '</div></td>' + last + '</tr>';
   }
@@ -782,26 +790,62 @@
     var total = free.reduce(function (n, r) { return n + r.sources.length; }, 0);
     var on = free.reduce(function (n, r) { return n + pickedSources(r).length; }, 0);
     return '<div class="wsp-scroll"><table class="wsp-table"><thead><tr><th class="wsp-check"><input type="checkbox" aria-label="Выбрать всё: ' + _esc(group.name) + '" title="Выбрать всё" data-wsp-all="' + group.key + '"' +
-      (total && on === total ? ' checked' : '') + (on && on < total ? ' data-part="1"' : '') + (total ? '' : ' disabled') + '></th><th>Комплектующее</th><th>Купить всего</th><th>Нужно / склад</th><th>Откуда прилетело</th><th>' +
+      (total && on === total ? ' checked' : '') + (on && on < total ? ' data-part="1"' : '') + (total ? '' : ' disabled') + '></th><th>Комплектующее</th><th>Купить</th><th>Склад / В пути</th><th>Куда идёт</th><th>' +
       (none ? 'Поставщик' : 'Статус') + '</th></tr></thead><tbody>' + group.rows.map(function (r) { return supplierRow(r, none); }).join('') + '</tbody></table></div>';
+  }
+  function ensureSupplierDir() {
+    if (st.supplierDir || st.supplierDirLoading || st.supplierDirFailed) return;
+    st.supplierDirLoading = true;
+    Promise.resolve().then(function () {
+      if (typeof apiGet === 'function') return apiGet('/api/suppliers');
+      var token = (typeof TOKEN_KEY !== 'undefined' && localStorage.getItem(TOKEN_KEY)) || localStorage.getItem('token') || '';
+      var base = (typeof API_BASE !== 'undefined' ? API_BASE : '');
+      return fetch(base + '/api/suppliers', { headers: { Authorization: 'Bearer ' + token } }).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); });
+    }).then(function (data) {
+      var map = {};
+      ((data && (data.suppliers || data.items)) || []).forEach(function (x) { if (x && x.id != null) map[Number(x.id)] = String(x.email || '').trim(); });
+      st.supplierDir = map;
+    }).catch(function () { st.supplierDirFailed = true; }).then(function () {
+      st.supplierDirLoading = false;
+      if (st.view === 'suppliers' && st.container && st.container.querySelector('.wsp-root')) renderKeepScroll();
+    });
+  }
+  function supplierEmailHtml(group) {
+    if (!group.id || !st.supplierDir) return '';
+    var email = st.supplierDir[Number(group.id)] || '';
+    return email
+      ? '<span class="wsp-mail" title="' + _esc(email) + '">' + _esc(email) + '</span>'
+      : '<span class="wsp-mail none" title="У поставщика не указан email — запрос счёта письмом отправить не получится">Нет email</span>';
+  }
+  function groupContracts(group) {
+    var seen = {}, out = [];
+    group.rows.forEach(function (r) { r.sources.forEach(function (s) {
+      var label = s.contract || contractFull(s.row.contract_number);
+      if (!seen[label]) { seen[label] = 1; out.push(label); }
+    }); });
+    return out;
+  }
+  function contractChips(group) {
+    var list = groupContracts(group);
+    return '<span class="wsp-contracts">' + list.map(function (c) { return '<span class="wsp-contract" title="Договор ' + _esc(c) + '">' + _esc(c) + '</span>'; }).join('') + '</span>';
+  }
+  function buySummary(group) {
+    return '<span class="wsp-buytotal"><b>' + group.rows.length + ' поз.</b><span class="wsp-buyqty"> · ' + _esc(sumByUnit(group.rows.map(function (r) { return { unit: r.unit, qty: r.buy }; }))) + '</span></span>';
   }
   function supplierCard(group) {
     var open = supOpen(group), picked = pickedRows(group), n = picked.length, origin = originText(group.rows);
     var html = '<section class="wsp-card' + (open ? ' open' : '') + '" data-wsp-group="' + group.key + '"><div class="wsp-head" data-wsp-toggle="' + group.key + '">' +
-      '<button type="button" class="wsp-title" aria-expanded="' + open + '" data-wsp-title="' + group.key + '"><span class="wsp-arrow" aria-hidden="true">' + (open ? '▾' : '▸') + '</span><span>' + _esc(group.name) + '</span></button>' +
-      '<span class="wsp-badge blue">' + positionText(group.rows.length) + ' · ' + _esc(sumByUnit(group.rows.map(function (r) { return { unit: r.unit, qty: r.buy }; }))) + ' к закупке</span>' +
-      '<span class="wsp-badge gray" title="' + _esc(origin) + '">' + _esc(origin) + '</span><span class="wsp-actions">';
-    if (!open) html += '<button type="button" class="btn btn-secondary btn-small" data-wsp-expand="' + group.key + '">Раскрыть</button>';
-    else html += '<button type="button" class="btn btn-secondary btn-small" data-wsp-letter="' + group.key + '"><i class="ti ti-mail"></i> Текст письма / запрос счёта</button>' +
-      '<button type="button" class="btn btn-primary btn-small" data-wsp-order="' + group.key + '"' + (n ? '' : ' disabled') + '>Заказать выбранное (' + n + ')</button>';
-    html += '</span></div>';
+      '<div class="wsp-c-name"><button type="button" class="wsp-title" aria-expanded="' + open + '" data-wsp-title="' + group.key + '"><span class="wsp-arrow" aria-hidden="true">' + (open ? '▼' : '▶') + '</span><span class="wsp-name-text" title="' + _esc(group.name) + '">' + _esc(group.name) + '</span></button>' +
+      supplierEmailHtml(group) + '</div>' +
+      '<div class="wsp-c-contracts" data-label="Договоры">' + contractChips(group) + '</div>' +
+      '<div class="wsp-c-buy" data-label="К закупке" title="' + _esc(origin) + '">' + buySummary(group) + '<span class="wsp-sr"> к закупке</span></div>' +
+      '<div class="wsp-actions"><button type="button" class="btn btn-small wsp-toggle-btn' + (open ? ' on' : ' btn-secondary') + '" data-wsp-expand="' + group.key + '" aria-expanded="' + open + '">' + (open ? 'Свернуть' : 'Раскрыть') + '</button></div></div>';
     if (open) {
-      html += supplierTable(group) + '<div class="wsp-foot"><div class="wsp-foot-text">' + (n
-        ? '<b>Выбрано: ' + positionText(n) + ' (' + _esc(pickedTotal(picked)) + ')</b> — будет создан 1 общий заказ поставщику «' + _esc(group.name) + '» с привязкой к ' +
-          _esc(originText(picked))
-        : 'Отметьте позиции — из них соберётся 1 общий заказ поставщику «' + _esc(group.name) + '»') + '</div><div class="wsp-actions">' +
+      html += supplierTable(group) + '<div class="wsp-foot"><div class="wsp-foot-text">Отмечено позиций: <b>' + n + '</b> из ' + group.rows.length +
+        (n ? ' <span class="wsp-foot-note">(' + _esc(pickedTotal(picked)) + ') — 1 общий заказ поставщику «' + _esc(group.name) + '»</span>' : '') + '</div><div class="wsp-actions">' +
+        '<button type="button" class="btn btn-secondary btn-small" data-wsp-letter="' + group.key + '"><i class="ti ti-mail"></i> Текст письма</button>' +
         '<button type="button" class="btn btn-secondary btn-small" data-wsp-recorded="' + group.key + '"' + (n ? '' : ' disabled') + '>Отметить «Уже заказали»</button>' +
-        '<button type="button" class="btn btn-primary btn-small" data-wsp-order="' + group.key + '"' + (n ? '' : ' disabled') + '>Сформировать заказ разом</button></div></div>';
+        '<button type="button" class="btn btn-primary btn-small" data-wsp-order="' + group.key + '"' + (n ? '' : ' disabled') + '>Сформировать заказ и письмо (' + n + ')</button></div></div>';
     }
     return html + '</section>';
   }
@@ -809,11 +853,13 @@
     var open = supOpen(group), n = pickedRows(group).length;
     var names = group.rows.slice(0, 3).map(function (r) { return r.name; }).join(', ') + (group.rows.length > 3 ? ' и ещё ' + (group.rows.length - 3) : '');
     return '<section class="wsp-card none' + (open ? ' open' : '') + '" data-wsp-group="none"><div class="wsp-head" data-wsp-toggle="none">' +
-      '<button type="button" class="wsp-title" aria-expanded="' + open + '" data-wsp-title="none"><span class="wsp-arrow" aria-hidden="true">' + (open ? '▾' : '▸') + '</span><span>Без поставщика</span></button>' +
-      '<span class="wsp-badge orange">' + positionText(group.rows.length) + ' не распределен' + (/позиция$/.test(positionText(group.rows.length)) ? 'а' : 'ы') + '</span>' +
-      '<span class="wsp-preview" title="' + _esc(names) + '">' + (open ? '' : _esc(names)) + '</span><span class="wsp-actions">' +
+      '<div class="wsp-c-name"><button type="button" class="wsp-title" aria-expanded="' + open + '" data-wsp-title="none"><span class="wsp-arrow" aria-hidden="true">' + (open ? '▼' : '▶') + '</span><span class="wsp-name-text">Без поставщика</span></button>' +
+      '<span class="wsp-mail preview" title="' + _esc(names) + '">' + _esc(names) + '</span></div>' +
+      '<div class="wsp-c-contracts" data-label="Договоры">' + contractChips(group) + '</div>' +
+      '<div class="wsp-c-buy" data-label="К закупке"><span class="wsp-badge orange">' + positionText(group.rows.length) + ' не распределен' + (/позиция$/.test(positionText(group.rows.length)) ? 'а' : 'ы') + '</span></div>' +
+      '<div class="wsp-actions">' +
       '<button type="button" class="btn btn-secondary btn-small wsp-assign" ' + (open ? 'data-wsp-assign' + (n ? '' : ' disabled') : 'data-wsp-expand="none"') + '>' +
-      '<i class="ti ti-building-store"></i> Назначить поставщика' + (open && n ? ' (' + n + ')' : '') + '</button></span></div>' + (open ? supplierTable(group) : '') + '</section>';
+      '<i class="ti ti-building-store"></i> Назначить поставщика' + (open && n ? ' (' + n + ')' : '') + '</button></div></div>' + (open ? supplierTable(group) : '') + '</section>';
   }
   function supToolbar() {
     var contracts = supContracts();
@@ -821,16 +867,23 @@
     return toolbar('suppliers', '<select class="wsp-select" aria-label="Договор" data-wsp-contract><option value="">Договор: Все активные (' + contracts.length + ')</option>' +
       contracts.map(function (c) {
         return '<option value="' + Number(c.contract_id) + '"' + (Number(c.contract_id) === Number(st.sup.contractId) ? ' selected' : '') + '>Договор: ' + _esc(contractFull(c.number)) + (c.contractor_name ? ' · ' + _esc(c.contractor_name) : '') + '</option>';
-      }).join('') + '</select><input class="wtb-search wsp-search" type="search" aria-label="Поиск по поставщику или детали" placeholder="Поиск по поставщику или детали..." value="' + _esc(st.sup.q) + '" data-wsp-search>');
+      }).join('') + '</select><div class="wsp-sort" role="group" aria-label="Сортировка поставщиков">' +
+      [['size', 'Сначала крупные'], ['alpha', 'По алфавиту']].map(function (o) {
+        var on = (st.sup.sort === 'alpha' ? 'alpha' : 'size') === o[0];
+        return '<button type="button" class="' + (on ? 'on' : '') + '" data-wsp-sort="' + o[0] + '" aria-pressed="' + on + '">' + o[1] + '</button>';
+      }).join('') + '</div>' +
+      '<input class="wtb-search wsp-search" type="search" aria-label="Поиск по поставщику или детали" placeholder="Поиск по поставщику или детали..." value="' + _esc(st.sup.q) + '" data-wsp-search>');
   }
   function renderSuppliers() {
+    ensureSupplierDir();
     var bar = supToolbar(), data = supplierGroups();
     var none = data.none ? data.none.rows.length : 0;
     setCounter(data.groups.reduce(function (n, g) { return n + g.rows.length; }, none));
     setSub('Свод всех комплектующих к закупке, сгруппированный по поставщикам — для заказа одним письмом');
     var html = '<div class="wtb-root wtb-v311 wsp-root">' + bar.replace('<!--badges-->', '<span class="wsp-counts"><span class="wsp-badge count">Поставщиков: ' + data.groups.length + '</span>' +
       '<button type="button" class="wsp-badge orange count" data-wsp-none' + (none ? '' : ' disabled') + '>Без поставщика: ' + none + '</button></span>');
-    html += data.groups.map(supplierCard).join('') + (data.none ? noSupplierCard(data.none) : '');
+    if (data.groups.length || none) html += '<div class="wsp-list"><div class="wsp-cols" aria-hidden="true"><div>Поставщик</div><div>Договоры</div><div>К закупке</div><div class="r">Действия</div></div>' +
+      data.groups.map(supplierCard).join('') + (data.none ? noSupplierCard(data.none) : '') + '</div>';
     if (!data.groups.length && !none) html += '<div class="wtb-empty">' + (st.sup.q ? 'По запросу «' + _esc(st.sup.q) + '» ничего не найдено' : 'Всё есть на складе или уже заказано') + '</div>';
     return html + '</div>';
   }
@@ -848,6 +901,8 @@
   }
   function supUnselect(lines) { lines.forEach(function (l) { delete st.sup.sel[l.key]; }); }
   function handleSupplierClick(e) {
+    var sortBtn = e.target.closest('[data-wsp-sort]');
+    if (sortBtn) { st.sup.sort = sortBtn.getAttribute('data-wsp-sort') === 'alpha' ? 'alpha' : 'size'; renderKeepScroll(); return true; }
     var b = e.target.closest('[data-wsp-expand],[data-wsp-letter],[data-wsp-order],[data-wsp-recorded],[data-wsp-assign],[data-wsp-assign-row],[data-wsp-none]');
     if (!b) {
       var head = e.target.closest('[data-wsp-toggle]');
@@ -862,7 +917,13 @@
       if (block) block.scrollIntoView({ block: 'start', behavior: 'smooth' });
       return true;
     }
-    if (b.hasAttribute('data-wsp-expand')) { setSupOpen(b.getAttribute('data-wsp-expand'), true); renderKeepScroll(); return true; }
+    if (b.hasAttribute('data-wsp-expand')) {
+      // Кнопка «Раскрыть / Свернуть» переключает состояние; клик по строке обрабатывается отдельно — двойного переключения нет.
+      var ekey = b.getAttribute('data-wsp-expand'), egroup = supGroup(ekey);
+      if (ekey === 'none' && egroup && !supOpen(egroup)) setSupOpen('none', true);
+      else if (egroup) setSupOpen(ekey, !supOpen(egroup));
+      renderKeepScroll(); return true;
+    }
     if (b.hasAttribute('data-wsp-assign') || b.hasAttribute('data-wsp-assign-row')) {
       var none = supGroup('none'), id = b.getAttribute('data-wsp-assign-row');
       if (!none) return true;
