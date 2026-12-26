@@ -89,7 +89,7 @@ async function installCard(page) {
     await card.locator('[data-wsp-expand]').click();
     await card.locator('tbody tr', {hasText: 'Клемма'}).locator('input').check();
     await card.locator('tbody tr', {hasText: 'Реле'}).locator('input').check();
-    await card.locator('.wsp-head [data-wsp-order]').click();
+    await card.locator('.wsp-foot [data-wsp-order]').click();
     await page.locator('[data-wsp-create]').click();
     await page.locator('#order-preview-modal').waitFor();
     assert.equal(await page.locator('#wtb-order-modal').count(), 0, 'окно «заказ создан» закрыто, поверх — форма письма');

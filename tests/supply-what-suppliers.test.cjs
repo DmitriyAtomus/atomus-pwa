@@ -26,7 +26,10 @@ test('одинаковые комплектующие складываются �
 test('деталь с разными назначенными поставщиками остаётся в двух карточках',()=>{
  const h=ui([product(1,10,'1/12','A',[part(5,2,3)]),product(1,11,'1/12','B',[part(5,4,4)]),product(1,12,'1/12','C',[part(5,1,null),part(6,0,3)])]);
  const {groups,none}=h.supplierGroups();
- assert.deepEqual(plain(groups.map(g=>[g.id,g.rows[0].buy])),[[3,2],[4,4]]);
+ // v2.46.337: по умолчанию «Сначала крупные» — при равном числе позиций выше тот, у кого больше количество.
+ assert.deepEqual(plain(groups.map(g=>[g.id,g.rows[0].buy])),[[4,4],[3,2]]);
+ h.st.sup.sort='alpha';
+ assert.deepEqual(plain(h.supplierGroups().groups.map(g=>[g.id,g.rows[0].buy])),[[3,2],[4,4]]);
  assert.equal(none.rows.length,1);assert.equal(none.rows[0].buy,1);
 });
 test('фильтр договора, отправленные договоры и поиск',()=>{
@@ -64,4 +67,37 @@ test('названия экранируются, количество не от�
  h.st.sup.open.s3=true;h.st.sup.q='"><script>';
  const html=h.renderSuppliers();
  assert.ok(!/<img|<script|<b onclick|<i>/.test(html));assert.match(html,/2&nbsp;шт\./);
+});
+
+test('v2.46.337: сетка поставщиков — email, чипы договоров, итог, кнопка «Раскрыть / Свернуть»',()=>{
+ const h=ui([product(1,10,'27АГ/12.26','ЩУ Ш1',[part(5,2,3),part(6,1,3),part(7,1,4)]),product(2,20,'28ТД/12.26','ЩУ Ш2',[part(8,3,3),part(9,1,null)])],[{contract_id:1,number:'27АГ/12.26'},{contract_id:2,number:'28ТД/12.26'}]);
+ h.st.supplierDir={3:'zakaz@three.ru',4:''};
+ h.st.sup.open.s3=true;
+ const html=h.renderSuppliers();
+ assert.match(html,/class="wsp-cols"[^>]*><div>Поставщик<\/div><div>Договоры<\/div><div>К закупке<\/div>/);
+ assert.match(html,/data-wsp-sort="size" aria-pressed="true">Сначала крупные/);
+ assert.match(html,/data-wsp-sort="alpha" aria-pressed="false">По алфавиту/);
+ const card=k=>html.slice(html.indexOf('data-wsp-group="'+k+'"'),html.indexOf('</section>',html.indexOf('data-wsp-group="'+k+'"')));
+ assert.match(card('s3'),/wsp-mail" title="zakaz@three\.ru">zakaz@three\.ru/);
+ assert.match(card('s4'),/wsp-mail none"[^>]*>Нет email</);
+ assert.match(card('s3'),/wsp-contract" title="Договор 27АГ">27АГ<\/span><span class="wsp-contract" title="Договор 28ТД">28ТД/);
+ assert.match(card('s3'),/<b>3 поз\.<\/b><span class="wsp-buyqty"> · 6 шт\./);
+ assert.match(card('s3'),/data-wsp-expand="s3" aria-expanded="true">Свернуть</);
+ assert.match(card('s4'),/data-wsp-expand="s4" aria-expanded="false">Раскрыть</);
+ assert.doesNotMatch(html,/wsp-badge gray|wsp-badge blue/);
+ assert.match(card('s3'),/Отмечено позиций: <b>0<\/b> из 3/);
+ assert.match(card('s3'),/data-wsp-recorded="s3" disabled>Отметить «Уже заказали»/);
+ assert.match(card('s3'),/data-wsp-order="s3" disabled>Сформировать заказ и письмо \(0\)/);
+ assert.match(card('s3'),/<th>Купить<\/th><th>Склад \/ В пути<\/th><th>Куда идёт<\/th><th>Статус<\/th>/);
+ assert.ok(html.indexOf('data-wsp-group="none"')>html.indexOf('data-wsp-group="s4"'),'«Без поставщика» последним');
+});
+test('v2.46.337: «Сначала крупные» сортирует по числу позиций, «По алфавиту» — по имени; без справочника email не показывается',()=>{
+ const h=ui([product(1,10,'27АГ/12.26','A',[part(1,1,3,{supplier_name:'Ясень'}),part(2,1,4,{supplier_name:'Берёза'}),part(3,1,4,{supplier_name:'Берёза'}),part(4,1,5,{supplier_name:'Акация'})])]);
+ assert.deepEqual(plain(h.supplierGroups().groups.map(g=>g.name)),['Берёза','Акация','Ясень']);
+ h.st.sup.sort='alpha';
+ assert.deepEqual(plain(h.supplierGroups().groups.map(g=>g.name)),['Акация','Берёза','Ясень']);
+ assert.doesNotMatch(h.renderSuppliers(),/Нет email/);
+});
+test('v2.46.337: версия',()=>{
+ assert.equal(JSON.parse(fs.readFileSync(path.join(__dirname,'../version.json'),'utf8')).version,'v2.46.337');
 });

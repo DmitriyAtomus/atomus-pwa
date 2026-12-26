@@ -22,9 +22,16 @@ const near=(a,b)=>Math.abs(a-b)<=2;
   assert.deepEqual(await page.evaluate(()=>fake.calls.filter(c=>c.url.includes('what-to-buy')).map(c=>c.url)),['/api/supply/what-to-buy','/api/supply/what-to-buy?view=products'],'один запрос на весь свод');
   assert.equal(await page.locator('[data-wtb-view="suppliers"]').getAttribute('aria-pressed'),'true');
   assert.match(await page.locator('.page-subtitle').innerText(),/^Свод всех комплектующих к закупке, сгруппированный по поставщикам — для заказа одним письмом$/);
-  assert.deepEqual(await keys(),['s6','s7','s5','none'],'«Без поставщика» последним');
+  assert.deepEqual(await keys(),['s5','s6','s7','none'],'«Сначала крупные» по умолчанию, «Без поставщика» последним');
+  assert.equal(await page.locator('[data-wsp-sort="size"]').getAttribute('aria-pressed'),'true');
+  await page.locator('[data-wsp-sort="alpha"]').click();
+  assert.deepEqual(await keys(),['s6','s7','s5','none'],'«По алфавиту»');
+  await page.locator('[data-wsp-sort="size"]').click();
+  assert.deepEqual(await keys(),['s5','s6','s7','none']);
+  assert.match(await card('s5').innerText(),/zakaz@electrika\.ru/);
+  assert.match(await card('s6').innerText(),/Нет email/);
   assert.match(await page.locator('.wsp-counts').innerText(),/Поставщиков: 3\s*Без поставщика: 3/);
-  assert.match(await card('s5').innerText(),/3 позиции · 112 шт\. к закупке/);
+  assert.match(await card('s5').innerText(),/3 поз\. · 112 шт\./);assert.match(await card('s5').innerText(),/к закупке/);
   assert.match(await card('none').innerText(),/3 позиции не распределены/);
 
   // Раскрытие и сводная строка
@@ -42,7 +49,7 @@ const near=(a,b)=>Math.abs(a-b)<=2;
   const select=page.locator('[data-wsp-contract]');
   assert.equal(await select.locator('option').first().innerText(),'Договор: Все активные (2)');
   await select.selectOption('28');
-  assert.deepEqual(await keys(),['s6','s7','s5','none']);
+  assert.deepEqual(await keys(),['s5','s7','s6','none']);
   assert.match(await row('s5','Клемма').innerText(),/16\sшт\./);
   assert.equal(await card('s5').locator('tbody tr').count(),1);
   await select.selectOption('');
@@ -57,12 +64,12 @@ const near=(a,b)=>Math.abs(a-b)<=2;
   await search.fill('');
 
   // Чекбоксы
-  const order=card('s5').locator('.wsp-head [data-wsp-order]');
+  const order=card('s5').locator('.wsp-foot [data-wsp-order]');
   assert.equal(await order.isDisabled(),true);assert.match(await order.innerText(),/\(0\)/);
   await row('s5','Клемма').locator('input').check();await row('s5','Реле').locator('input').check();
-  assert.match(await order.innerText(),/Заказать выбранное \(2\)/);
+  assert.match(await order.innerText(),/Сформировать заказ и письмо \(2\)/);
   assert.equal(await card('s5').locator('[data-wsp-all]').evaluate(e=>e.indeterminate),true);
-  assert.match(await card('s5').locator('.wsp-foot').innerText(),/Выбрано: 2 позиции \(108 шт\.\) — будет создан 1 общий заказ поставщику «ООО ТД Электрика» с привязкой к 27АГ\/12\.26 · Ш1 \+ Ш2; 28ТД\/12\.26 · Ш1/);
+  assert.match(await card('s5').locator('.wsp-foot').innerText(),/Отмечено позиций: 2 из 3 \(108 шт\.\)/);
   await card('s5').locator('[data-wsp-all]').check();assert.match(await order.innerText(),/\(3\)/);
   await card('s5').locator('[data-wsp-all]').uncheck();assert.equal(await order.isDisabled(),true);
   await row('s5','Клемма').locator('input').check();await row('s5','Реле').locator('input').check();
@@ -97,7 +104,7 @@ const near=(a,b)=>Math.abs(a-b)<=2;
   await page.evaluate(()=>{fake.rows.find(x=>x.contract_item_id===153).children.push(fake.child(13,'Реле промежуточное 24 В DC, 4 группы','RP-5-4-24DC',5,5));});
   await change();
   assert.equal(await row('s5','Реле').locator('input').evaluate(e=>e.indeterminate&&!e.checked),true);
-  assert.match(await card('s5').locator('.wsp-foot').innerText(),/2 позиции \(93 шт\.\)/);
+  assert.match(await card('s5').locator('.wsp-foot').innerText(),/Отмечено позиций: 2 из 3 \(93 шт\.\)/);
   // уход в «По договорам» и обратно
   await page.locator('[data-wtb-view="landing"]').click();await page.locator('.wtb-lcards').waitFor();
   await page.locator('[data-wtb-view="suppliers"]').click();await page.locator('.wsp-root').waitFor();
@@ -171,7 +178,7 @@ const near=(a,b)=>Math.abs(a-b)<=2;
   await page.locator('[data-wtb-sup-id="5"]').click();await page.locator('#wtb-sup-save').click();await modalGone();
   await card('none').waitFor({state:'detached'});
   assert.equal(await page.locator('[data-wsp-none]').isDisabled(),true);
-  assert.match(await card('s5').innerText(),/\+ 8 м к закупке|8 м \+/);
+  assert.match(await card('s5').innerText(),/7 шт\. \+ 8 м/);
   assert.equal(await page.locator('.wtb-seg .on').innerText(),'По поставщикам');
 
   // Ширины: нет горизонтального скролла страницы
