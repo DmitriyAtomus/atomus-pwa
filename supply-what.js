@@ -799,7 +799,7 @@
   // закупка по договору закрывается, расчёт изделия не меняется.
   var BIS_CATS = [['classic_onoff', 'Классические On/Off'], ['inverter', 'Инверторные'], ['semiprom_onoff', 'Полупром On/Off'], ['semiprom_inv', 'Полупром DC Inv'], ['multisplit', 'Мульти-сплит']];
   var BIS_FORMS = [['wall', 'Настенная'], ['floor_ceil', 'Нап.-потолочная'], ['cassette', 'Кассетная'], ['column', 'Колонная'], ['duct', 'Канальная']];
-  var BIS_MANUAL = [['supplier_item_name', 'Модель', 'Например: XIGMA XGI-TX35RHA'], ['nc_kit', 'НС комплекта', 'НС-1496870'], ['nc_odu', 'НС наружного (ODU)', 'НС-1481137'], ['nc_idu', 'НС внутреннего (IDU)', 'НС-1481136'], ['price', 'Цена компл., ₽', '26850']];
+  var BIS_MANUAL = [['supplier_item_name', 'Модель', 'Например: XIGMA XGI-TX35RHA'], ['nc_kit', 'НС комплекта', 'НС-1496870'], ['nc_odu', 'НС наружного (ODU)', 'НС-1481137'], ['nc_idu', 'НС внутреннего (IDU)', 'НС-1481136'], ['price', 'Цена компл., ₽', 'Например: 30000']];
   function bisState() {
     return st.sup.bis || (st.sup.bis = { picks: {}, open: '', cat: '', form: '', q: '', manual: null, data: null, error: '', seq: 0, uploading: '', note: {} });
   }

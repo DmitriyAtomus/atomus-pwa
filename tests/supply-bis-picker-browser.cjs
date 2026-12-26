@@ -10,7 +10,7 @@ const section=(a,b)=>{const i=source.indexOf(a),j=source.indexOf(b,i+a.length);a
 
 function server(){
  const {child,product,rows,suppliers}=fake;
- suppliers.push({id:33,name:'Компания БИС — Дарья',email:'zakaz@breez.ru',is_active:1});
+ suppliers.push({id:33,name:'Компания БИС — Дарья',email:'zakaz@breez.example',is_active:1});
  const unit=(id,n,q)=>child(id,'Наружный блок '+n,'',q,33);
  rows.push(product(301,28,'28ТД/12.26',2,'Камеры',[unit(91,12,3)]),product(302,27,'27АГ/12.26',4,'Камера обсушки',[unit(91,12,1),unit(92,18,1)]),
   product(303,28,'28ТД/12.26',3,'Приточка',[child(93,'ZPW 2000/14 L1','НС-1116566',1,33)]));
@@ -39,7 +39,7 @@ function server(){
   const order=fake.orders.find(x=>url.endsWith('/supply-orders/'+x.id+'/preview'));
   if(!order)throw new Error('Unexpected fetch '+url);
   const items=order.items.map((x,i)=>({id:i+1,item_name:'Наружный блок',item_unit:'шт.',qty:x.qty,nc_odu:x.nc_odu,nc_idu:x.nc_idu,bis_title:x.supplier_item_name?'Сплит-система '+x.supplier_item_name+' ('+x.nc_kit+')':''}));
-  return {ok:true,json:async()=>({id:order.id,order_label:'ORD-'+order.id,items_count:items.length,items,preview:{to:'zakaz@breez.ru',subject:'Запрос счёта',body:items.map(x=>x.bis_title||x.item_name).join('\n')}})};
+  return {ok:true,json:async()=>({id:order.id,order_label:'ORD-'+order.id,items_count:items.length,items,preview:{to:'zakaz@breez.example',subject:'Запрос счёта',body:items.map(x=>x.bis_title||x.item_name).join('\n')}})};
  };
 }
 
