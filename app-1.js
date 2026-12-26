@@ -231,7 +231,7 @@ function _sentryUiSpan(op, name, fn) {
 
 
 // Версия приложения — обновляется при каждом релизе вместе с CACHE_VERSION в sw.js
-const APP_VERSION = "v2.46.337";
+const APP_VERSION = "v2.46.340";
 const APP_VERSION_DATE = "26.12.2026";
 
 // ============ ЭТАП 29: ПРОВЕРКА ПРАВ ============
@@ -8577,6 +8577,9 @@ function _pkbMatchFilter(w) {
   if (!_pkbFilter) return true;
   if (_pkbFilter.type === 'overdue') return !!w.is_overdue;
   if (_pkbFilter.type === 'blocked') return !!w.is_blocked;
+  // v2.46.340: фильтры новой доски (prod-board.js)
+  if (_pkbFilter.type === 'ready') return ppbIsReady(w);
+  if (_pkbFilter.type === 'waiting') return ppbIsWaiting(w);
   if (_pkbFilter.type === 'assignee') {
     if (w.assignee_id === _pkbFilter.id) return true;
     return (w.co_assignee_ids || []).indexOf(_pkbFilter.id) >= 0;
@@ -8645,6 +8648,12 @@ function renderProductionDashboard(d) {
   }
 
   window.PKB_V2 = (localStorage.getItem('pkbV2') !== '0');
+  // v2.46.340: новый вид — доска во всю ширину (prod-board.js); ниже — «Старый вид»
+  if (window.PKB_V2 && typeof renderProdBoard === 'function') {
+    renderProdBoard({ container: container, data: d, byCol: byCol, active: _activeAll, queue: _queueAll, defHrs: defHrs, fetchedAt: fetchedAt });
+    return;
+  }
+  container.classList.remove('ppb-on');
   let html = _pkbToggleBar();
 
   // --- Шапка ---
@@ -8930,15 +8939,18 @@ async function _fillPkbRail() {
       if (!tl.length) {
         taskEl.innerHTML = '<div class="pkb-rail-row muted" onclick="goToSection(\'tasks\', \'tasks-mine\')">Нет активных ✓</div>';
       } else {
-        taskEl.innerHTML = tl.slice(0, 3).map(t =>
+        // v2.46.340: в выдвижной панели новой доски места хватает на весь список
+        const lim = document.getElementById('ppb-panel') ? 20 : 3;
+        taskEl.innerHTML = tl.slice(0, lim).map(t =>
           '<div class="pkb-rail-row" onclick="goToSection(\'tasks\', \'tasks-mine\')">' +
             '<span class="pkb-rail-dot" style="background:#7FB2E5;"></span>' +
             '<span class="pkb-rail-ell">' + escapeHtml(t.title || t.name || 'Задача') + '</span></div>'
         ).join('') +
-        (tl.length > 3 ? '<div class="pkb-rail-row sub" onclick="goToSection(\'tasks\', \'tasks-mine\')"><span class="pkb-rail-dot" style="background:transparent;"></span><span>ещё ' + (tl.length - 3) + ' →</span></div>' : '');
+        (tl.length > lim ? '<div class="pkb-rail-row sub" onclick="goToSection(\'tasks\', \'tasks-mine\')"><span class="pkb-rail-dot" style="background:transparent;"></span><span>ещё ' + (tl.length - lim) + ' →</span></div>' : '');
       }
     } catch (e) { taskEl.innerHTML = '<div class="pkb-rail-row muted">—</div>'; }
   }
+  if (typeof ppbFillBar === 'function') ppbFillBar();   // v2.46.340: счётчик задач и плашка отгрузки
 }
 
 // ============ v2.45.689: УМНАЯ ОЧЕРЕДЬ — места, причины, секции, пин ============
