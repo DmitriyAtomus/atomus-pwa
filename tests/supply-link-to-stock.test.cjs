@@ -44,8 +44,8 @@ test('режим «По поставщикам»: кнопка у сводной
  const html=h.supLinkCell({sources:[direct],bundle:null});
  assert.match(html,/data-direct/); assert.match(html,/data-wtb-arrived-mark="160"/);
 });
-test('версия v2.46.337',()=>{
- assert.equal(JSON.parse(fs.readFileSync(path.join(__dirname,'../version.json'),'utf8')).version,'v2.46.337');
- assert.match(fs.readFileSync(path.join(__dirname,'../sw.js'),'utf8'),/atomus-v2\.46\.337/);
- assert.match(fs.readFileSync(path.join(__dirname,'../app-1.js'),'utf8'),/APP_VERSION = "v2\.46\.337"/);
+test('версия v2.46.340',()=>{
+ assert.equal(JSON.parse(fs.readFileSync(path.join(__dirname,'../version.json'),'utf8')).version,'v2.46.340');
+ assert.match(fs.readFileSync(path.join(__dirname,'../sw.js'),'utf8'),/atomus-v2\.46\.340/);
+ assert.match(fs.readFileSync(path.join(__dirname,'../app-1.js'),'utf8'),/APP_VERSION = "v2\.46\.340"/);
 });
