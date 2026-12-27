@@ -2499,6 +2499,7 @@
         Object.keys(flex.create).forEach(function (i) {
           var c = flex.create[i], line = needLines[i];
           if (!c.checked) return;
+          if (!sameInvoiceUnit(line.unit, line)) { bad = 'У позиции договора должна быть известна единица измерения'; return; }
           var q = Number(c.qty);
           if (!(q > 0) || q > lineNeed(line) + 1e-9) { bad = 'Количество для «' + line.name + '» должно быть от 0 до ' + fmt(lineNeed(line)); return; }
           if (c.price !== '' && !(Number(c.price) >= 0)) { bad = 'Цена не может быть отрицательной'; return; }

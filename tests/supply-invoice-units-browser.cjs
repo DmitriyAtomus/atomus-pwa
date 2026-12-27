@@ -55,6 +55,37 @@ async function run() {
       await page.close();
       console.log('PASS',JSON.stringify({source,target,matched,allowed,direct}));
     }
+    const page = await browser.newPage();
+    await openProduct(page, () => page.evaluate(() => {
+      product.children = [Object.assign(product.children[0],{unit:'шт.',invoice_unit:'шт.',qty_required:2,
+        stock_allocated:0,stock_free:0,stock_on_hand:0,stock_available_to_reserve:0,to_order:2,to_buy:2,need:2,status:'to_buy'})];
+      const fallback = window.apiGet;
+      const invoice = {id:7,invoice_number:'test7',supplier_id:9,supplier_name:'Тест',paid:true};
+      window.apiGet = async url => {
+        if (url === '/api/suppliers') return {suppliers:[{id:9,name:'Тест'}]};
+        if (url.includes('/invoices?id=')) return {invoice,items:[],free_items:[],has_order_items:false,can_create_items:true};
+        if (url.includes('/invoices?')) return {invoices:[invoice]};
+        return fallback(url);
+      };
+      window.attempts = [];
+      window.apiPost = async (url,body) => {
+        if (body.dry_run) return {ok:true,data:{can_create:true,existing_orders:[]}};
+        attempts.push(body);
+        return {ok:false,status:409,data:{message:'В счёте уже есть строки. Обновите список и выберите строку счёта'}};
+      };
+    }));
+    await page.locator('[data-wtb-record-one]').first().click();
+    await page.locator('[data-open-invoice-picker]').click();
+    await page.locator('[data-picker-id="7"]').click();
+    await page.locator('[data-picker-confirm]').click();
+    await page.locator('[data-manual-submit]').click();
+    assert.match(await page.locator('[data-manual-error]').innerText(),/Обновите список/);
+    const writes = await page.evaluate(()=>attempts);
+    assert.equal(writes.length,1);
+    assert.equal(writes[0].create_items[0].qty,2);
+    assert.ok(await page.locator('[data-open-invoice-picker]').isVisible());
+    await page.close();
+    console.log('PASS stale empty invoice: refresh message in the order form');
   } finally { await browser.close(); }
 }
 run().catch(error => { console.error(error); process.exitCode = 1; });
