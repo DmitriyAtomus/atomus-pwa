@@ -662,3 +662,104 @@ button.wsp-badge.orange.count:disabled{background:#fff;border-color:var(--wtb-bo
   .wsp-list .wsp-head{grid-template-columns:minmax(0,1fr) auto}
   .wsp-buytotal{white-space:normal}
 }
+
+/* v2.46.342: модалка «Резерв под изделие» */
+.wtb-modal.wtb-reserve-modal{width:min(860px,calc(100vw - 24px));max-width:min(860px,calc(100vw - 24px));max-height:90vh;overflow:hidden;border-radius:16px;display:flex;flex-direction:column;box-shadow:0 24px 60px rgba(15,23,42,.45),0 0 0 1px rgba(15,23,42,.08)}
+.wtb-modal-back:has(.wtb-reserve-modal){padding:12px}
+.rsv-modal{display:flex;flex-direction:column;min-height:0;max-height:90vh;color:#0f172a;font-variant-numeric:tabular-nums}
+.rsv-head{flex:none;padding:20px 24px 16px;border-bottom:1px solid #e2e8f0;background:#f8fafc}
+.rsv-head-top{display:flex;align-items:flex-start;justify-content:space-between;gap:16px}
+.rsv-title{margin:0;font-size:19px;font-weight:700;color:#0f172a;letter-spacing:-.01em;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.rsv-contract{font-size:12px;font-weight:600;color:#1d4ed8;background:#dbeafe;padding:3px 9px;border-radius:999px;white-space:nowrap}
+.rsv-sub{margin-top:5px;font-size:13.5px;color:#475569;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.rsv-sub strong{color:#1e293b;font-weight:600}
+.rsv-dot{color:#cbd5e1}
+.rsv-close{flex:none;width:32px;height:32px;border-radius:8px;border:1px solid #e2e8f0;background:#fff;color:#64748b;font-size:16px;display:flex;align-items:center;justify-content:center;cursor:pointer;padding:0}
+.rsv-toolbar{margin-top:14px;display:flex;align-items:center;justify-content:space-between;gap:12px}
+.rsv-pills{display:flex;gap:8px;flex-wrap:wrap}
+.rsv-pill{font:inherit;font-size:12.5px;font-weight:600;padding:5px 11px;border-radius:8px;display:inline-flex;align-items:center;gap:6px;border:1px solid transparent;cursor:pointer;white-space:nowrap}
+.rsv-pill.all{background:#fff;color:#334155;border-color:#cbd5e1}
+.rsv-pill.all.active{background:#1e293b;color:#fff;border-color:#1e293b}
+.rsv-pill.ok{background:#ecfdf5;color:#047857;border-color:#a7f3d0}
+.rsv-pill.ok.active{background:#047857;color:#fff;border-color:#047857}
+.rsv-pill.warn{background:#fffbeb;color:#b45309;border-color:#fde68a}
+.rsv-pill.warn.active{background:#b45309;color:#fff;border-color:#b45309}
+.rsv-pill .cnt{font-variant-numeric:tabular-nums;opacity:.9}
+.rsv-search{position:relative;width:220px;flex:none}
+.rsv-search span{position:absolute;left:9px;top:50%;transform:translateY(-50%);font-size:12px;opacity:.65;pointer-events:none}
+.rsv-search input{width:100%;height:32px;border-radius:8px;border:1px solid #cbd5e1;background:#fff;padding:0 10px 0 30px;font:inherit;font-size:12.5px;color:#0f172a;box-sizing:border-box}
+.rsv-search input::placeholder{color:#94a3b8}
+.rsv-table-wrap{flex:1 1 auto;min-height:0;overflow:auto;overscroll-behavior:contain}
+.rsv-table{width:100%;border-collapse:separate;border-spacing:0;font-size:13px}
+.rsv-table thead th{position:sticky;top:0;z-index:2;background:#f1f5f9;color:#475569;font-size:11.5px;font-weight:600;text-transform:uppercase;letter-spacing:.03em;padding:9px 12px;text-align:left;border-bottom:1px solid #e2e8f0;white-space:nowrap}
+.rsv-table th.rsv-c{width:42px}
+.rsv-table th.rsv-num:nth-child(3){width:82px}
+.rsv-table th.rsv-num:nth-child(4){width:175px}
+.rsv-table th.rsv-num:nth-child(5){width:112px}
+.rsv-table .rsv-num{text-align:right}
+.rsv-table .rsv-c{text-align:center}
+.rsv-table tbody td{padding:9px 12px;vertical-align:middle;border-bottom:1px solid #f1f5f9}
+.rsv-table tbody tr:hover td{background:#f8fafc}
+.rsv-table tbody tr.rsv-partial td{background:#fffbeb}
+.rsv-table tbody tr.rsv-partial td:first-child{box-shadow:inset 3px 0 0 #f59e0b}
+.rsv-table tbody tr.rsv-off .rsv-name{color:#64748b}
+.rsv-cb{appearance:none;-webkit-appearance:none;width:16px;height:16px;border-radius:4px;border:1px solid #94a3b8;background:#fff;display:inline-grid;place-content:center;margin:0;cursor:pointer;vertical-align:middle}
+.rsv-cb::before{content:"";width:4px;height:8px;border:solid #fff;border-width:0 2px 2px 0;transform:rotate(45deg) scale(0);margin-top:-2px}
+.rsv-cb:checked{background:#2563eb;border-color:#2563eb}
+.rsv-cb:checked::before{transform:rotate(45deg) scale(1)}
+.rsv-cb.warn:checked{background:#d97706;border-color:#d97706}
+.rsv-cb:indeterminate{background:#2563eb;border-color:#2563eb}
+.rsv-cb:indeterminate::before{width:8px;height:2px;border:0;background:#fff;border-radius:1px;transform:none;margin-top:0}
+.rsv-cb:focus-visible{outline:2px solid #93c5fd;outline-offset:1px}
+.rsv-name{font-weight:500;color:#0f172a;line-height:1.3;overflow-wrap:anywhere}
+.rsv-sku{font-size:11.5px;color:#64748b;margin-top:1px}
+.rsv-note{display:block;margin-top:2px;font-size:11.5px;color:#b45309;font-weight:500}
+.rsv-need{color:#334155;font-weight:500;white-space:nowrap}
+.rsv-stock{white-space:nowrap}
+.rsv-stock-free{color:#047857;font-weight:600}
+.rsv-arrow{color:#94a3b8;font-size:11.5px;margin:0 3px}
+.rsv-after{color:#475569;font-size:12px}
+.rsv-badge-zero{display:inline-block;background:#ffedd5;color:#c2410c;font-size:11px;font-weight:600;padding:1px 6px;border-radius:5px}
+.rsv-badge-short{display:inline-block;background:#fef3c7;color:#b45309;font-size:11px;font-weight:600;padding:1px 6px;border-radius:5px}
+.rsv-qty{display:inline-flex;align-items:center;justify-content:space-between;gap:4px;width:78px;height:28px;border:1px solid #cbd5e1;border-radius:7px;background:#fff;padding:0 8px;font-weight:600;color:#0f172a;box-sizing:border-box}
+.rsv-qty.partial{border-color:#f59e0b;background:#fffbeb;color:#b45309}
+.rsv-qty.off{opacity:.55}
+.rsv-qty:focus-within{border-color:#2563eb;box-shadow:0 0 0 2px rgba(37,99,235,.15)}
+.rsv-qty input{width:100%;min-width:0;border:0;outline:0;background:transparent;font:inherit;font-weight:600;color:inherit;padding:0;text-align:left;font-variant-numeric:tabular-nums;-moz-appearance:textfield}
+.rsv-qty input::-webkit-outer-spin-button,.rsv-qty input::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
+.rsv-unit{font-size:11.5px;font-weight:400;color:#64748b;flex:none}
+.rsv-empty,.rsv-empty-all{text-align:center;padding:22px 12px;color:#64748b;font-size:13px}
+.rsv-error{margin:8px 24px 0;color:#b91c1c;font-size:13px}
+.rsv-foot{flex:none;padding:14px 24px;background:#f8fafc;border-top:1px solid #e2e8f0;display:flex;align-items:center;justify-content:space-between;gap:16px}
+.rsv-summary{display:flex;flex-direction:column;gap:2px;min-width:0}
+.rsv-main{font-size:13.5px;font-weight:600;color:#0f172a}
+.rsv-foot-sub{font-size:12px;color:#b45309}
+.rsv-actions{display:flex;gap:10px;flex:none}
+.rsv-btn{height:38px;padding:0 18px;border-radius:9px;font:inherit;font-size:13.5px;font-weight:600;display:inline-flex;align-items:center;justify-content:center;gap:6px;background:#fff;border:1px solid #cbd5e1;color:#334155;cursor:pointer;white-space:nowrap}
+.rsv-btn.primary{background:#2563eb;border-color:#2563eb;color:#fff;box-shadow:0 2px 6px rgba(37,99,235,.28)}
+.rsv-btn:disabled{opacity:.5;cursor:not-allowed;box-shadow:none}
+@media (max-width:640px){
+ .wtb-modal.wtb-reserve-modal{max-height:94vh;border-radius:14px}
+ .rsv-modal{max-height:94vh}
+ .rsv-head{padding:14px 14px 12px}
+ .rsv-title{font-size:17px}
+ .rsv-sub{font-size:12.5px;gap:6px}
+ .rsv-toolbar{flex-direction:column;align-items:stretch;gap:8px;margin-top:10px}
+ .rsv-pills{gap:6px}
+ .rsv-pill{font-size:12px;padding:5px 8px}
+ .rsv-search{width:100%}
+ .rsv-table thead th{font-size:10.5px;padding:7px 6px;white-space:normal}
+ .rsv-table tbody td{padding:8px 6px}
+ .rsv-table th.rsv-c{width:30px}
+ .rsv-table th.rsv-num:nth-child(3),.rsv-table th.rsv-num:nth-child(4),.rsv-table th.rsv-num:nth-child(5){width:auto}
+ .rsv-table th:nth-child(4){font-size:10px}
+ .rsv-name{font-size:12.5px}
+ .rsv-note{font-size:11px}
+ .rsv-need{font-size:12px}
+ .rsv-stock{white-space:normal}
+ .rsv-qty{width:64px;padding:0 6px}
+ .rsv-badge-zero,.rsv-badge-short{white-space:normal;line-height:1.25}
+ .rsv-foot{flex-direction:column;align-items:stretch;padding:10px 14px;gap:10px}
+ .rsv-actions{justify-content:flex-end}
+ .rsv-btn{flex:1}
+}

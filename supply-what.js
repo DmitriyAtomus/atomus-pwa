@@ -1953,25 +1953,254 @@
     return true;
   }
 
+  // ── v2.46.342: модалка «Резерв под изделие» — выбор позиций и количества ──
+  var rsv = null;
+
+  function rsvNum(v) { var x = Number(String(v == null ? '' : v).replace(',', '.')); return isFinite(x) ? x : 0; }
+  function rsvRound(v) { return Math.round(v * 1000) / 1000; }
+  function rsvNorm(s) { return String(s == null ? '' : s).toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ').trim(); }
+  function rsvPlural(n, one, few, many) {
+    var a = Math.abs(n) % 100, b = a % 10;
+    if (a > 10 && a < 20) return many;
+    if (b === 1) return one;
+    if (b > 1 && b < 5) return few;
+    return many;
+  }
+
+  function reserveRowsFromPreview(preview, row, componentId) {
+    var children = (row && row.children) || [];
+    return ((preview && preview.items) || []).map(function (it, idx) {
+      var ch = children.find(function (c) { return Number(c.component_id) === Number(it.component_id); }) || {};
+      var available = rsvNum(it.available != null ? it.available : it.qty);
+      var need = rsvNum(it.need != null ? it.need : (ch.remaining_need != null ? ch.remaining_need : ch.need));
+      if (!(need > 0)) need = available;
+      need = Math.max(need, available);
+      var free = it.free != null ? rsvNum(it.free) : Math.max(available, rsvNum(ch.stock_free));
+      if (available + 1e-9 < need) free = available;
+      free = Math.max(free, available);
+      var max = rsvRound(Math.min(need, free, available));
+      return {
+        component_id: Number(it.component_id), name: it.name || ch.name || '', sku: it.sku || ch.sku || '',
+        unit: it.unit || ch.unit || 'шт.', need: rsvRound(need), free: rsvRound(free), available: rsvRound(available),
+        max: max, qty: max, checked: max > 0, partial: free + 1e-9 < need, order: idx
+      };
+    }).filter(function (r) { return !componentId || r.component_id === Number(componentId); });
+  }
+
+  function reserveSorted(rows) {
+    return rows.slice().sort(function (a, b) { return (b.partial - a.partial) || (a.order - b.order); });
+  }
+
+  function reserveVisible(rows, filter, q) {
+    var query = rsvNorm(q);
+    return reserveSorted(rows).filter(function (r) {
+      if (filter === 'full' && r.partial) return false;
+      if (filter === 'partial' && !r.partial) return false;
+      if (query && rsvNorm(r.name + ' ' + r.sku).indexOf(query) < 0) return false;
+      return true;
+    });
+  }
+
+  function reserveEffective(r) { return r.checked ? Math.max(0, Math.min(rsvNum(r.qty), r.max)) : 0; }
+
+  function reserveAfter(r) {
+    var take = reserveEffective(r);
+    var after = rsvRound(Math.max(0, r.free - take));
+    var zero = take > 0 && after <= 1e-9;
+    return { free: r.free, after: after, zero: zero, badge: zero ? (r.partial ? 'short' : 'zero') : '' };
+  }
+
+  function reserveSummary(rows) {
+    var sel = rows.filter(function (r) { return reserveEffective(r) > 0; });
+    var units = rsvRound(sel.reduce(function (s, r) { return s + reserveEffective(r); }, 0));
+    var left = rows.map(function (r) { return { r: r, left: rsvRound(r.need - reserveEffective(r)) }; })
+      .filter(function (x) { return x.left > 1e-9; });
+    var leftUnits = rsvRound(left.reduce(function (s, x) { return s + x.left; }, 0));
+    var text = '';
+    if (left.length === 1) text = 'После резерва к закупке останется 1 позиция (' + left[0].r.name + ' — ' + fmt(left[0].left) + ' ' + unit(left[0].r.unit) + ')';
+    else if (left.length > 1) text = 'После резерва к закупке останется ' + left.length + ' ' + rsvPlural(left.length, 'позиция', 'позиции', 'позиций') + ' (' + fmt(leftUnits) + ' ' + (left.every(function (x) { return unit(x.r.unit) === unit(left[0].r.unit); }) ? unit(left[0].r.unit) : 'ед.') + ')';
+    return { selected: sel.length, total: rows.length, units: units, leftPositions: left.length, leftUnits: leftUnits, leftText: text,
+      main: 'Выбрано: ' + sel.length + ' из ' + rows.length + ' ' + rsvPlural(rows.length, 'позиции', 'позиций', 'позиций') + ' · ' + fmt(units) + ' ед. в резерв' };
+  }
+
+  function reservePayload(base, rows) {
+    var items = rows.filter(function (r) { return reserveEffective(r) > 0; })
+      .map(function (r) { return { component_id: r.component_id, qty: rsvRound(reserveEffective(r)) }; });
+    return Object.assign({}, base, { dry_run: false, items: items });
+  }
+
+  function rsvStockHtml(r) {
+    var a = reserveAfter(r);
+    if (a.badge === 'zero') return '<span class="rsv-badge-zero">' + fmt(a.free) + ' → 0 (под ноль)</span>';
+    if (a.badge === 'short') return '<span class="rsv-badge-short">' + fmt(a.free) + ' → 0</span>';
+    return '<span class="rsv-stock-free' + (a.free > 0 ? '' : ' is-empty') + '">' + fmt(a.free) + '</span><span class="rsv-arrow">→</span><span class="rsv-after">ост. ' + fmt(a.after) + '</span>';
+  }
+
+  function rsvRowHtml(r) {
+    var u = unit(r.unit);
+    var short = rsvRound(r.need - r.free);
+    return '<tr class="' + (r.partial ? 'rsv-partial' : '') + (r.checked ? '' : ' rsv-off') + '" data-rsv-row="' + r.component_id + '">' +
+      '<td class="rsv-c"><input type="checkbox" class="rsv-cb' + (r.partial ? ' warn' : '') + '" data-rsv-check="' + r.component_id + '" aria-label="Резервировать: ' + _esc(r.name) + '"' + (r.checked ? ' checked' : '') + '></td>' +
+      '<td class="rsv-name-cell"><div class="rsv-name">' + _esc(r.name) + '</div>' +
+        (r.sku && rsvNorm(r.name).indexOf(rsvNorm(r.sku)) < 0 ? '<div class="rsv-sku">' + _esc(r.sku) + '</div>' : '') +
+        (r.partial ? '<div class="rsv-note">На складе не хватает ' + fmt(short) + ' ' + u + ' — они останутся в «Что закупить»</div>' : '') + '</td>' +
+      '<td class="rsv-num rsv-need">' + fmt(r.need) + ' ' + u + '</td>' +
+      '<td class="rsv-num rsv-stock" data-rsv-stock="' + r.component_id + '">' + rsvStockHtml(r) + '</td>' +
+      '<td class="rsv-num"><label class="rsv-qty' + (r.partial ? ' partial' : '') + (r.checked ? '' : ' off') + '"><input type="number" inputmode="decimal" min="0" max="' + r.max + '" step="any" data-rsv-qty="' + r.component_id + '" value="' + fmt(r.qty).replace(',', '.') + '" aria-label="В резерв: ' + _esc(r.name) + '"><span class="rsv-unit">' + u + '</span></label></td>' +
+      '</tr>';
+  }
+
+  function rsvFind(id) { return rsv.rows.find(function (r) { return r.component_id === Number(id); }); }
+
+  function rsvRenderTable() {
+    var box = rsv.box;
+    var vis = reserveVisible(rsv.rows, rsv.filter, rsv.q);
+    var tb = box.querySelector('[data-rsv-tbody]');
+    tb.innerHTML = vis.length ? vis.map(rsvRowHtml).join('') : '<tr><td colspan="5" class="rsv-empty">Ничего не найдено</td></tr>';
+    rsvSyncHead();
+  }
+
+  function rsvSyncHead() {
+    var box = rsv.box;
+    var vis = reserveVisible(rsv.rows, rsv.filter, rsv.q);
+    var all = box.querySelector('[data-rsv-all]');
+    var on = vis.filter(function (r) { return r.checked; }).length;
+    if (all) { all.checked = vis.length > 0 && on === vis.length; all.indeterminate = on > 0 && on < vis.length; all.disabled = !vis.length; }
+    box.querySelectorAll('[data-rsv-filter]').forEach(function (b) {
+      var active = b.getAttribute('data-rsv-filter') === rsv.filter;
+      b.classList.toggle('active', active); b.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+    rsvSyncFooter();
+  }
+
+  function rsvSyncFooter() {
+    var s = reserveSummary(rsv.rows);
+    var box = rsv.box;
+    box.querySelector('[data-rsv-main]').textContent = s.main;
+    var sub = box.querySelector('[data-rsv-sub]');
+    sub.textContent = s.leftText; sub.hidden = !s.leftText;
+    var btn = box.querySelector('[data-confirm-reserve]');
+    btn.textContent = 'Зарезервировать (' + s.selected + ')';
+    btn.disabled = s.selected === 0 || rsv.busy;
+  }
+
+  function rsvSyncRow(r) {
+    var tr = rsv.box.querySelector('[data-rsv-row="' + r.component_id + '"]');
+    if (!tr) return;
+    tr.querySelector('[data-rsv-stock]').innerHTML = rsvStockHtml(r);
+    var cb = tr.querySelector('[data-rsv-check]'); cb.checked = r.checked;
+    tr.classList.toggle('rsv-off', !r.checked);
+    var lab = tr.querySelector('.rsv-qty'); lab.classList.toggle('off', !r.checked);
+    var inp = tr.querySelector('[data-rsv-qty]');
+    if (document.activeElement !== inp) inp.value = fmt(r.qty).replace(',', '.');
+  }
+
+  function rsvBind() {
+    var box = rsv.box;
+    // .wtb-modal гасит всплытие (onclick=stopPropagation), поэтому слушаем фазу перехвата
+    box.addEventListener('click', function (e) {
+      var f = e.target.closest('[data-rsv-filter]');
+      if (f) { rsv.filter = f.getAttribute('data-rsv-filter'); rsvRenderTable(); }
+    }, true);
+    box.addEventListener('input', function (e) {
+      var t = e.target;
+      if (t.matches('[data-rsv-search]')) { rsv.q = t.value; rsvRenderTable(); return; }
+      if (t.matches('[data-rsv-qty]')) {
+        var r = rsvFind(t.getAttribute('data-rsv-qty')); if (!r) return;
+        var raw = String(t.value).replace(',', '.');
+        if (raw === '' || raw === '-' ) { r.qty = 0; r.checked = false; rsvSyncRow(r); rsvSyncHead(); return; }
+        var v = Number(raw);
+        if (!isFinite(v)) return;
+        if (v > r.max) { v = r.max; t.value = String(v); }
+        if (v < 0) { v = 0; t.value = '0'; }
+        r.qty = rsvRound(v);
+        r.checked = r.qty > 0;
+        rsvSyncRow(r); rsvSyncHead();
+      }
+    }, true);
+    box.addEventListener('change', function (e) {
+      var t = e.target;
+      if (t.matches('[data-rsv-qty]')) {
+        var r0 = rsvFind(t.getAttribute('data-rsv-qty')); if (!r0) return;
+        t.value = fmt(r0.qty).replace(',', '.');
+        return;
+      }
+      if (t.matches('[data-rsv-check]')) {
+        var r = rsvFind(t.getAttribute('data-rsv-check')); if (!r) return;
+        r.checked = t.checked;
+        if (r.checked && !(r.qty > 0)) r.qty = r.max;
+        rsvSyncRow(r); rsvSyncHead();
+        return;
+      }
+      if (t.matches('[data-rsv-all]')) {
+        var vis = reserveVisible(rsv.rows, rsv.filter, rsv.q);
+        var on = t.checked;
+        vis.forEach(function (r) { r.checked = on; if (on && !(r.qty > 0)) r.qty = r.max; });
+        rsvRenderTable();
+      }
+    }, true);
+  }
+
+  function reserveModalHtml(row, preview) {
+    var contract = (row && row.contract_number) || preview.contract_number || '';
+    var name = row ? productName(row) : (preview.item_name || '');
+    var series = Number((row && row.qty) || preview.item_qty) || 0;
+    var n = rsv.rows.length;
+    var full = rsv.rows.filter(function (r) { return !r.partial; }).length;
+    var partial = n - full;
+    var sub = '<strong>' + _esc(name) + '</strong>' +
+      (series > 1 ? '<span class="rsv-dot">•</span><span>Серия × ' + fmt(series) + ' ' + unit((row && row.unit) || preview.item_unit) + '</span>' : '') +
+      '<span class="rsv-dot">•</span><span>' + n + ' ' + rsvPlural(n, 'позиция', 'позиции', 'позиций') + ' со склада</span>';
+    return '<section class="rsv-modal" role="dialog" aria-modal="true" aria-labelledby="rsv-title">' +
+      '<div class="rsv-head"><div class="rsv-head-top"><div class="rsv-title-block">' +
+        '<h3 id="rsv-title" class="rsv-title">Резерв под изделие' + (contract ? ' <span class="rsv-contract">' + _esc(contract) + '</span>' : '') + '</h3>' +
+        '<div class="rsv-sub">' + sub + '</div></div>' +
+        '<button type="button" class="rsv-close" data-wtb-close aria-label="Закрыть">✕</button></div>' +
+      (n ? '<div class="rsv-toolbar"><div class="rsv-pills" role="group" aria-label="Фильтр позиций">' +
+        '<button type="button" class="rsv-pill all" data-rsv-filter="all">Все <span class="cnt">' + n + '</span></button>' +
+        '<button type="button" class="rsv-pill ok" data-rsv-filter="full">✓ Хватает полностью <span class="cnt">' + full + '</span></button>' +
+        '<button type="button" class="rsv-pill warn" data-rsv-filter="partial">⚠ Частично <span class="cnt">' + partial + '</span></button>' +
+        '</div><label class="rsv-search"><span aria-hidden="true">🔍</span><input type="search" data-rsv-search placeholder="Поиск позиции…" aria-label="Поиск позиции"></label></div>' : '') +
+      '</div>' +
+      '<div class="rsv-table-wrap">' + (n ?
+        '<table class="rsv-table"><thead><tr>' +
+          '<th class="rsv-c"><input type="checkbox" class="rsv-cb" data-rsv-all aria-label="Выбрать все"></th>' +
+          '<th>Комплектующая</th><th class="rsv-num">Нужно</th><th class="rsv-num">Свободно → после</th><th class="rsv-num">В резерв</th>' +
+        '</tr></thead><tbody data-rsv-tbody></tbody></table>' :
+        '<div class="wtb-empty rsv-empty-all">Всё доступное уже закреплено. Новый резерв не требуется.</div>') + '</div>' +
+      '<div class="wtb-action-error rsv-error" role="alert" data-reserve-error hidden></div>' +
+      '<div class="rsv-foot"><div class="rsv-summary">' + (n ? '<div class="rsv-main" data-rsv-main></div><div class="rsv-foot-sub" data-rsv-sub hidden></div>' : '') + '</div>' +
+        '<div class="rsv-actions"><button type="button" class="rsv-btn" data-wtb-close>Отмена</button>' +
+        (n ? '<button type="button" class="rsv-btn primary" data-confirm-reserve>Зарезервировать (' + n + ')</button>' : '') + '</div></div>' +
+      '</section>';
+  }
+
   async function startReserve(row, componentId) {
     var body = { dry_run: true, contract_id: row.contract_id, contract_item_id: row.contract_item_id };
     if (componentId) body.component_id = componentId;
     var preview = successfulPost(await apiPost('/api/supply/what-to-buy/reserve', body));
-    var html = '<div class="wtb-modal-h"><h3>Резерв под изделие</h3><button type="button" class="modal-close" data-wtb-close aria-label="Закрыть"><i class="ti ti-x"></i></button></div>' +
-      '<div class="wtb-modal-lead">' + _esc(productName(row)) + ' · договор ' + _esc(row.contract_number) + '</div><div class="wtb-modal-b">';
-    (preview.items || []).forEach(function (item) { html += '<div class="wtb-min-row"><b>' + _esc(item.name) + '</b><span>' + fmt(item.qty) + ' ' + unit(item.unit) + '</span></div>'; });
-    if (!preview.items_count) html += '<div class="wtb-empty">Всё доступное уже закреплено. Новый резерв не требуется.</div>';
-    html += '<div class="wtb-action-error" role="alert" data-reserve-error hidden></div></div><div class="wtb-modal-f"><button type="button" data-wtb-close>Отмена</button>' +
-      (preview.items_count ? '<button type="button" class="btn btn-primary" data-confirm-reserve>Зарезервировать</button>' : '') + '</div>';
-    var box = wtbModal(html); modalCloseButtons(box);
+    var rows = reserveRowsFromPreview(preview, row, componentId);
+    rsv = { box: null, rows: rows, filter: 'all', q: '', busy: false, body: body };
+    var box = wtbModal(reserveModalHtml(row, preview));
+    box.querySelector('.wtb-modal').classList.add('wtb-reserve-modal');
+    modalCloseButtons(box);
+    rsv.box = box;
+    if (!rows.length) return;
+    rsvBind();
+    rsvRenderTable();
     var confirm = box.querySelector('[data-confirm-reserve]');
-    if (confirm) confirm.onclick = async function () {
-      confirm.disabled = true;
+    confirm.onclick = async function () {
+      var payload = reservePayload(body, rsv.rows);
+      if (!payload.items.length) return;
+      rsv.busy = true; confirm.disabled = true;
       try {
-        var result = successfulPost(await apiPost('/api/supply/what-to-buy/reserve', Object.assign({}, body, { dry_run: false })));
-        closeWtbModal(); await refreshCurrent();
+        var result = successfulPost(await apiPost('/api/supply/what-to-buy/reserve', payload));
+        closeWtbModal(); rsv = null; await refreshCurrent();
         if (typeof showToast === 'function') showToast('Закреплено со склада: ' + positionText(result.items_count), 'success');
-      } catch (error) { confirm.disabled = false; var warning = box.querySelector('[data-reserve-error]'); warning.hidden = false; warning.textContent = error.message; }
+      } catch (error) {
+        if (rsv) rsv.busy = false;
+        confirm.disabled = false; var warning = box.querySelector('[data-reserve-error]'); warning.hidden = false; warning.textContent = error.message;
+      }
     };
   }
 
