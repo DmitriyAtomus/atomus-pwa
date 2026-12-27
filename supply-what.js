@@ -2194,7 +2194,7 @@
       if (!payload.items.length) return;
       rsv.busy = true; confirm.disabled = true;
       try {
-        var result = successfulPost(await apiPost('/api/supply/what-to-buy/reserve', payload));
+        var result = successfulPost(await apiPost('/api/supply/what-to-buy/reserve/selective', payload));
         closeWtbModal(); rsv = null; await refreshCurrent();
         if (typeof showToast === 'function') showToast('Закреплено со склада: ' + positionText(result.items_count), 'success');
       } catch (error) {
