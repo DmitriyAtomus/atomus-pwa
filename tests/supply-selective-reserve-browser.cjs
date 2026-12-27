@@ -20,7 +20,7 @@ async function openProduct(page, setup) {
   await page.evaluate(() => wtbTryLoad(document.getElementById('supply')));
   await page.locator('[data-wtb-contract="18"]').click();
   const toggle = page.locator('[data-wtb-open="ci:154"] .wtb-heading-toggle');
-  if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click();
+  if (await toggle.count() && await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click();
 }
 
 async function run() {

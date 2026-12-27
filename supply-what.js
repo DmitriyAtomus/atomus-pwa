@@ -2550,12 +2550,16 @@
           '<div>' + _esc(chosen.supplier_name) + ' · ' + _esc(invoiceDate(chosen.invoice_date)) + '</div>' +
           '<h4>Позиции счёта</h4>' + (items || 'Позиции в заказе ещё не заведены');
         confirm.disabled = data.can_link === false || !items;
-        if (needLines.length && data.has_order_items !== false && !needLines.some(function (line) {
-          return freeItemsOf(data).some(function (item) { return sameInvoiceUnit(item.unit, line); });
-        })) confirm.disabled = true;
+        var free = freeItemsOf(data);
+        var incompatibleUnits = needLines.length && free.length && !needLines.some(function (line) {
+          return free.some(function (item) { return sameInvoiceUnit(item.unit, line); });
+        });
+        if (incompatibleUnits) confirm.disabled = true;
         renderFlex(data, id);
-        if (confirm.disabled && !flex.mode && typeof openSupplyOrder === 'function') {
-          details.insertAdjacentHTML('beforeend', '<p>Свободных подтверждённых позиций нет.</p>');
+        if (confirm.disabled && !flex.mode) {
+          details.insertAdjacentHTML('beforeend', incompatibleUnits
+            ? '<p>Единицы измерения счёта и потребности должны быть известны и совпадать.</p>'
+            : '<p>Свободных подтверждённых позиций нет.</p>');
           openOrderLink(id);
         } else if (flex.mode === 'create' && data.can_create_items === false) {
           openOrderLink(id);
