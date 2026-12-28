@@ -126,5 +126,5 @@ test('шапка: договор, серия, число позиций; ста�
 });
 
 test('версия совмещённого выпуска', () => {
-  assert.equal(JSON.parse(fs.readFileSync(path.join(__dirname, '../version.json'), 'utf8')).version, 'v2.46.344');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(__dirname, '../version.json'), 'utf8')).version, 'v2.46.346');
 });

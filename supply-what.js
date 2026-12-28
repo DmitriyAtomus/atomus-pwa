@@ -26,6 +26,8 @@
     shippingTimer: null,
     // «По поставщикам»: переживает переключение вида и фоновое обновление
     sup: { contractId: '', q: '', open: {}, found: {}, sel: {}, details: false, sort: 'size' },
+    // v2.46.346: «УТМ — корпуса целыми комплектами»
+    utm: { sel: {}, open: {}, mode: 'full', q: '' },
     // Справочник поставщиков (/api/suppliers) — только ради email в строке поставщика.
     supplierDir: null, supplierDirLoading: false, supplierDirFailed: false
   };
@@ -238,7 +240,7 @@
   async function loadView(view) {
     if (view === 'landing') {
       st.contractId = null; st.landing = await wtbGet();
-    } else if (view === 'list' || view === 'products' || view === 'suppliers') {
+    } else if (view === 'list' || view === 'products' || view === 'suppliers' || view === 'utm') {
       st.contractId = null;
       st.tree = await wtbGet({ view: 'products' });
     } else if (view === 'in_transit') {
@@ -261,7 +263,7 @@
 
   function toolbar(active, controls) {
     var main = [['landing', 'По договорам'], ['suppliers', 'По поставщикам']];
-    var more = [['list', 'Общая закупка'], ['products', 'Все изделия'], ['in_transit', 'Заказы в пути'], ['inactive_bom', 'Ошибки состава']];
+    var more = [['utm', 'УТМ · корпуса'], ['list', 'Общая закупка'], ['products', 'Все изделия'], ['in_transit', 'Заказы в пути'], ['inactive_bom', 'Ошибки состава']];
     function button(b) {
       var on = b[0] === active || b[0] === 'landing' && active === 'contract';
       return '<button type="button" class="' + (on ? 'on' : '') + '" data-wtb-view="' + b[0] + '" aria-pressed="' + on + '">' + b[1] + '</button>';
@@ -1079,20 +1081,252 @@
   function buySummary(group) {
     return '<span class="wsp-buytotal"><b>' + group.rows.length + ' поз.</b><span class="wsp-buyqty"> · ' + _esc(sumByUnit(group.rows.map(function (r) { return { unit: r.unit, qty: r.buy }; }))) + '</span></span>';
   }
+
+  // ===== v2.46.346: «УТМ · корпуса целыми комплектами» =====
+  function isUtmGroup(group) {
+    if (!group || !group.id) return false;
+    var n = String(group.name || '').toLowerCase().replace(/ё/g, 'е');
+    return /(^|[^а-яa-z0-9])утм($|[^а-яa-z0-9])/.test(n);
+  }
+  function utmSteelClass(steel) {
+    var s = String(steel || '').toLowerCase();
+    if (s.indexOf('aisi') >= 0 || s.indexOf('нерж') >= 0) return 'aisi';
+    if (s.indexOf('оцинк') >= 0) return 'galv';
+    return 'black';
+  }
+  function utmKitsAll() {
+    return (st.tree && Array.isArray(st.tree.utm_kits)) ? st.tree.utm_kits : [];
+  }
+  function utmKitsFiltered(contractId, query) {
+    var q = String(query || '').trim().toLowerCase();
+    return utmKitsAll().filter(function (k) {
+      if (contractId && Number(k.contract_id) !== Number(contractId)) return false;
+      if (!q) return true;
+      var hay = [k.designation, k.name, k.product_name, k.steel, k.destination_label, k.contract_number].join(' ').toLowerCase();
+      return hay.indexOf(q) >= 0;
+    });
+  }
+  function utmKitCountText(n) {
+    var x = Number(n) || 0, m10 = x % 10, m100 = x % 100;
+    if (m10 === 1 && m100 !== 11) return x + ' комплект';
+    if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return x + ' комплекта';
+    return x + ' комплектов';
+  }
+  function utmKitPieces(kit) {
+    return st.utm.mode === 'missing'
+      ? Number(kit.missing_only_pieces != null ? kit.missing_only_pieces : kit.full_kit_pieces) || 0
+      : Number(kit.full_kit_pieces) || 0;
+  }
+  function utmPickedKits(kits) {
+    return (kits || []).filter(function (k) { return !!st.utm.sel[k.kit_key]; });
+  }
+  function buildUtmOrderPayload(kits) {
+    var mode = st.utm.mode === 'missing' ? 'missing' : 'full';
+    return (kits || []).map(function (k) {
+      var positions = (k.parts || []).map(function (p) {
+        var qty = mode === 'missing' ? Number(p.missing_qty || 0) : Number(p.full_kit_qty || 0);
+        return {
+          part_id: p.part_id,
+          component_id: p.component_id,
+          designation: p.designation || '',
+          name: p.name || '',
+          qty: qty,
+          qty_per_kit: Number(p.qty_per_kit || 1),
+          thickness_mm: p.thickness_mm,
+          material: k.steel || ''
+        };
+      }).filter(function (p) { return p.part_id && p.qty > 0; });
+      return {
+        kit_key: k.kit_key,
+        item_id: Number(k.mfg_item_id),
+        designation: k.designation || '',
+        name: k.name || '',
+        product_name: k.product_name || '',
+        kits_count: Number(k.kits_count || 1),
+        material: k.steel || 'Черная сталь',
+        destination_type: k.destination_type || (k.contract_id ? 'contract' : 'stock'),
+        contract_id: k.contract_id || null,
+        contract_item_id: k.primary_contract_item_id || ((k.contract_item_ids || [])[0] || null),
+        destination_label: k.destination_label || 'Склад',
+        dxf_count: Number(k.dxf_count || 0),
+        pdf_count: Number(k.pdf_count || 0),
+        mode: mode,
+        positions: positions
+      };
+    });
+  }
+  function utmPartsSubtable(kit) {
+    var mode = st.utm.mode === 'missing' ? 'missing' : 'full';
+    var rows = (kit.parts || []).map(function (p) {
+      var ordQty = mode === 'missing' ? Number(p.missing_qty || 0) : Number(p.full_kit_qty || 0);
+      var hasStock = Number(p.stock_qty || 0) > 0;
+      return '<tr>' +
+        '<td class="utm-p-desig">' + _esc(p.designation || '—') + '</td>' +
+        '<td>' + _esc(p.name || '') + '</td>' +
+        '<td class="r">' + fmt(p.qty_per_kit || 1) + '</td>' +
+        '<td class="r">' + fmt(p.need_qty || 0) + '</td>' +
+        '<td class="r' + (hasStock ? ' utm-p-stock' : '') + '">' + fmt(p.stock_qty || 0) + (hasStock ? ' <small>на складе</small>' : '') + '</td>' +
+        '<td class="r">' + fmt(p.in_transit_qty || 0) + '</td>' +
+        '<td class="r"><b>' + fmt(ordQty) + ' шт.</b></td>' +
+      '</tr>';
+    }).join('');
+    return '<div class="utm-parts-box"><table class="utm-parts-table"><thead><tr>' +
+      '<th>Обозначение</th><th>Деталь</th><th class="r">На 1 компл.</th><th class="r">Нужно</th><th class="r">Склад</th><th class="r">В пути</th><th class="r">В заказ</th>' +
+      '</tr></thead><tbody>' + rows + '</tbody></table></div>';
+  }
+  function utmTable(group, kits) {
+    var picked = utmPickedKits(kits), allOn = kits.length > 0 && picked.length === kits.length, partOn = picked.length > 0 && picked.length < kits.length;
+    var looseRows = (group && group.rows ? group.rows : []).filter(function (r) { return !r.bundle; });
+    var html = '<div class="utm-banner"><div class="utm-banner-l"><b>УТМ · корпуса целыми комплектами</b> <span class="utm-pill-cnt">' + _esc(utmKitCountText(kits.length)) + '</span></div>' +
+      '<div class="utm-banner-r">Группировка по корпусу, марке стали и назначению — разные стали не смешиваются</div></div>';
+    html += '<div class="wsp-scroll"><table class="wsp-table utm-table"><thead><tr>' +
+      '<th class="wsp-check"><input type="checkbox" aria-label="Выбрать все комплекты УТМ" data-utm-all="1"' + (allOn ? ' checked' : '') + (partOn ? ' data-part="1"' : '') + '></th>' +
+      '<th>Комплект (корпус)</th><th>Сталь</th><th>Купить</th><th>Куда идёт</th><th>Файлы</th><th class="r">Состав / заказ</th>' +
+      '</tr></thead><tbody>';
+    html += kits.map(function (k) {
+      var on = !!st.utm.sel[k.kit_key], exp = !!st.utm.open[k.kit_key];
+      var pcs = utmKitPieces(k);
+      var title = 'Корпус ' + (k.designation || k.name) + (k.product_name && k.product_name !== k.name ? ' (' + k.product_name + ')' : (k.name && k.designation ? ' (' + k.name + ')' : ''));
+      var filesHtml = '<span class="utm-file' + (k.dxf_count ? ' ok' : ' miss') + '">DXF ' + (k.dxf_count ? '✓' : '—') + '</span> ' +
+        '<span class="utm-file' + (k.pdf_count ? ' ok' : ' miss') + '">PDF ' + (k.pdf_count ? '✓' : '—') + '</span>';
+      var trHtml = '<tr class="' + (on ? 'on' : '') + (exp ? ' utm-exp' : '') + '" data-utm-kit-row="' + _esc(k.kit_key) + '">' +
+        '<td class="wsp-check"><input type="checkbox" aria-label="Выбрать ' + _esc(title) + '" data-utm-kit="' + _esc(k.kit_key) + '"' + (on ? ' checked' : '') + '></td>' +
+        '<td class="wsp-name" data-label="Комплект"><b>' + _esc(title) + '</b>' +
+          (k.designation ? '<small>' + _esc(k.designation) + '</small>' : '') +
+          (k.has_partial_stock ? '<span class="utm-partial-tag">Часть деталей есть на складе</span>' : '') + '</td>' +
+        '<td data-label="Сталь"><span class="utm-steel ' + utmSteelClass(k.steel) + '">' + _esc(k.steel || 'Черная сталь') + '</span></td>' +
+        '<td class="wsp-buy" data-label="Купить"><b>' + fmt(k.kits_count) + '&nbsp;компл.</b><small>' + fmt(pcs) + '&nbsp;дет.</small></td>' +
+        '<td data-label="Куда идёт"><span class="utm-dest ' + (k.destination_type === 'stock' ? 'stock' : 'contract') + '">' +
+          _esc(k.destination_label || 'Склад') + ' — <b>' + fmt(k.kits_count) + '&nbsp;компл.</b></span></td>' +
+        '<td data-label="Файлы"><div class="utm-files">' + filesHtml + '</div></td>' +
+        '<td class="r utm-act"><div class="utm-act-wrap">' +
+          '<button type="button" class="btn btn-secondary btn-small" data-utm-expand="' + _esc(k.kit_key) + '" aria-expanded="' + exp + '">' +
+            (exp ? '▼ Скрыть' : '▶ ' + (k.parts_count || (k.parts || []).length) + ' дет.') + '</button>' +
+          '<button type="button" class="btn btn-primary btn-small" data-utm-order-one="' + _esc(k.kit_key) + '">Оформить</button>' +
+        '</div></td></tr>';
+      if (exp) {
+        trHtml += '<tr class="utm-parts-row"><td colspan="7">' + utmPartsSubtable(k) + '</td></tr>';
+      }
+      return trHtml;
+    }).join('');
+    html += '</tbody></table></div>';
+    if (looseRows.length) {
+      html += '<details class="utm-loose"><summary>Штучные детали вне комплекта — ' + looseRows.length + ' поз.</summary>' +
+        supplierTable(Object.assign({}, group, { rows: looseRows })) + '</details>';
+    }
+    html += '<div class="utm-mode-bar">' +
+      '<label class="utm-mode-opt"><input type="radio" name="utm-kit-mode" value="full" data-utm-mode="full"' + (st.utm.mode !== 'missing' ? ' checked' : '') + '> <b>Заказывать целыми комплектами</b> <span class="wsp-muted">(по умолчанию)</span></label>' +
+      '<label class="utm-mode-opt"><input type="radio" name="utm-kit-mode" value="missing" data-utm-mode="missing"' + (st.utm.mode === 'missing' ? ' checked' : '') + '> Вычесть розничные остатки деталей на складе</label>' +
+      '</div>';
+    return html;
+  }
+  function utmFootHtml(kits) {
+    var picked = utmPickedKits(kits);
+    var totalKits = picked.reduce(function (n, k) { return n + Number(k.kits_count || 0); }, 0);
+    var totalPieces = picked.reduce(function (n, k) { return n + utmKitPieces(k); }, 0);
+    var summary = picked.length
+      ? 'Выбрано: <b>' + _esc(utmKitCountText(picked.length)) + '</b> · ' + fmt(totalKits) + ' корпусов (' + fmt(totalPieces) + ' дет.) · одна сталь не смешивается с другой'
+      : 'Отметьте комплекты для сводного заказа или нажмите «Оформить» в строке комплекта';
+    return '<div class="wsp-foot utm-foot"><div class="wsp-foot-text">' + summary + '</div>' +
+      '<div class="wsp-actions"><button type="button" class="btn btn-primary btn-small" data-utm-order-selected="1"' + (picked.length ? '' : ' disabled') + '>' +
+      'Сформировать заказ в УТМ (' + picked.length + ' →)</button></div></div>';
+  }
+  function launchUtmOrder(kits, group) {
+    if (!kits || !kits.length) return;
+    var payload = buildUtmOrderPayload(kits);
+    var sup = (st.tree && st.tree.utm_supplier) || (group && group.id ? { id: group.id, name: group.name } : null);
+    if (typeof window.openUtmOrderFromWtb === 'function') {
+      window.openUtmOrderFromWtb(payload, sup, function () {
+        kits.forEach(function (k) { delete st.utm.sel[k.kit_key]; });
+        refreshCurrent().catch(actionError);
+      });
+    } else if (typeof showToast === 'function') {
+      showToast('Форма «Изготовление корпусов» недоступна на этой странице', 'error');
+    }
+  }
+  function handleUtmClick(e) {
+    var exp = e.target.closest('[data-utm-expand]');
+    if (exp) {
+      var k = exp.getAttribute('data-utm-expand');
+      st.utm.open[k] = !st.utm.open[k];
+      renderKeepScroll();
+      return true;
+    }
+    var one = e.target.closest('[data-utm-order-one]');
+    if (one) {
+      var ok = one.getAttribute('data-utm-order-one');
+      var kit = utmKitsAll().filter(function (x) { return x.kit_key === ok; })[0];
+      if (kit) launchUtmOrder([kit], null);
+      return true;
+    }
+    var selBtn = e.target.closest('[data-utm-order-selected]');
+    if (selBtn) {
+      var kits = utmKitsFiltered(st.view === 'suppliers' ? st.sup.contractId : '', st.view === 'suppliers' ? st.sup.q : st.utm.q);
+      var picked = utmPickedKits(kits);
+      if (picked.length) launchUtmOrder(picked, null);
+      return true;
+    }
+    return false;
+  }
+  function handleUtmChange(e) {
+    var el = e.target;
+    if (el.hasAttribute('data-utm-mode')) {
+      st.utm.mode = el.getAttribute('data-utm-mode') === 'missing' ? 'missing' : 'full';
+      renderKeepScroll();
+      return true;
+    }
+    if (el.hasAttribute('data-utm-all')) {
+      var kits = utmKitsFiltered(st.view === 'suppliers' ? st.sup.contractId : '', st.view === 'suppliers' ? st.sup.q : st.utm.q);
+      kits.forEach(function (k) { if (el.checked) st.utm.sel[k.kit_key] = 1; else delete st.utm.sel[k.kit_key]; });
+      renderKeepScroll();
+      return true;
+    }
+    if (el.hasAttribute('data-utm-kit')) {
+      var key = el.getAttribute('data-utm-kit');
+      if (el.checked) st.utm.sel[key] = 1; else delete st.utm.sel[key];
+      renderKeepScroll();
+      return true;
+    }
+    return false;
+  }
+  function renderUtmView() {
+    ensureSupplierDir();
+    var kits = utmKitsFiltered('', st.utm.q);
+    setCounter(kits.length);
+    setSub('Заказ корпусов на УТМ целыми комплектами по договорам и под склад');
+    var bar = toolbar('utm', '<input class="wtb-search wsp-search" type="search" aria-label="Поиск комплектов УТМ" placeholder="Корпус, сталь, договор…" value="' + _esc(st.utm.q) + '" data-utm-search>');
+    var html = '<div class="wtb-root wsp-root utm-view">' + bar;
+    if (!kits.length) {
+      html += '<div class="wtb-empty">' + (st.utm.q ? 'По запросу «' + _esc(st.utm.q) + '» комплектов УТМ не найдено' : 'Все корпуса есть на складе или уже заказаны') + '</div>';
+    } else {
+      html += '<section class="wsp-card utm open" data-wsp-group="utm">' + utmTable(null, kits) + utmFootHtml(kits) + '</section>';
+    }
+    return html + '</div>';
+  }
+
   function supplierCard(group) {
     var open = supOpen(group), picked = pickedRows(group), n = picked.length, origin = originText(group.rows), bis = isBisGroup(group);
-    var html = '<section class="wsp-card' + (bis ? ' bis' : '') + (open ? ' open' : '') + '" data-wsp-group="' + group.key + '"><div class="wsp-head" data-wsp-toggle="' + group.key + '">' +
+    var utmKits = isUtmGroup(group) ? utmKitsFiltered(st.sup.contractId, st.sup.q) : [];
+    var utm = utmKits.length > 0;
+    var buyHtml = utm
+      ? '<span class="wsp-buytotal"><b>' + _esc(utmKitCountText(utmKits.length)) + '</b><span class="wsp-buyqty"> · ' + fmt(utmKits.reduce(function (s, k) { return s + Number(k.kits_count || 0); }, 0)) + ' корп.</span></span>'
+      : buySummary(group);
+    var html = '<section class="wsp-card' + (bis ? ' bis' : '') + (utm ? ' utm' : '') + (open ? ' open' : '') + '" data-wsp-group="' + group.key + '"><div class="wsp-head" data-wsp-toggle="' + group.key + '">' +
       '<div class="wsp-c-name"><button type="button" class="wsp-title" aria-expanded="' + open + '" data-wsp-title="' + group.key + '"><span class="wsp-arrow" aria-hidden="true">' + (open ? '▼' : '▶') + '</span><span class="wsp-name-text" title="' + _esc(group.name) + '">' + _esc(group.name) + '</span></button>' +
       supplierEmailHtml(group) + '</div>' +
       '<div class="wsp-c-contracts" data-label="Договоры">' + contractChips(group) + '</div>' +
-      '<div class="wsp-c-buy" data-label="К закупке" title="' + _esc(origin) + '">' + buySummary(group) + '<span class="wsp-sr"> к закупке</span></div>' +
+      '<div class="wsp-c-buy" data-label="К закупке" title="' + _esc(origin) + '">' + buyHtml + '<span class="wsp-sr"> к закупке</span></div>' +
       '<div class="wsp-actions">' + (open && bis ? bisUploadHtml(group) : '') + '<button type="button" class="btn btn-small wsp-toggle-btn' + (open ? ' on' : ' btn-secondary') + '" data-wsp-expand="' + group.key + '" aria-expanded="' + open + '">' + (open ? 'Свернуть' : 'Раскрыть') + '</button></div></div>';
     if (open) {
-      html += (bis && bisState().note[group.key] ? '<div class="bis-note" role="status">' + _esc(bisState().note[group.key]) + '</div>' : '') + (bis ? bisTable(group) : supplierTable(group)) + '<div class="wsp-foot"><div class="wsp-foot-text">' + (bis ? bisFootText(group, picked) : 'Отмечено позиций: <b>' + n + '</b> из ' + group.rows.length +
-        (n ? ' <span class="wsp-foot-note">(' + _esc(pickedTotal(picked)) + ') — 1 общий заказ поставщику «' + _esc(group.name) + '»</span>' : '')) + '</div><div class="wsp-actions">' +
-        '<button type="button" class="btn btn-secondary btn-small" data-wsp-letter="' + group.key + '"><i class="ti ti-mail"></i> Текст письма</button>' +
-        '<button type="button" class="btn btn-secondary btn-small" data-wsp-recorded="' + group.key + '"' + (n ? '' : ' disabled') + '>Отметить «Уже заказали»</button>' +
-        '<button type="button" class="btn btn-primary btn-small" data-wsp-order="' + group.key + '"' + (n ? '' : ' disabled') + '>Сформировать ' + (bis ? 'единый ' : '') + 'заказ и письмо (' + n + ')</button></div></div>';
+      if (utm) {
+        html += utmTable(group, utmKits) + utmFootHtml(utmKits);
+      } else {
+        html += (bis && bisState().note[group.key] ? '<div class="bis-note" role="status">' + _esc(bisState().note[group.key]) + '</div>' : '') + (bis ? bisTable(group) : supplierTable(group)) + '<div class="wsp-foot"><div class="wsp-foot-text">' + (bis ? bisFootText(group, picked) : 'Отмечено позиций: <b>' + n + '</b> из ' + group.rows.length +
+          (n ? ' <span class="wsp-foot-note">(' + _esc(pickedTotal(picked)) + ') — 1 общий заказ поставщику «' + _esc(group.name) + '»</span>' : '')) + '</div><div class="wsp-actions">' +
+          '<button type="button" class="btn btn-secondary btn-small" data-wsp-letter="' + group.key + '"><i class="ti ti-mail"></i> Текст письма</button>' +
+          '<button type="button" class="btn btn-secondary btn-small" data-wsp-recorded="' + group.key + '"' + (n ? '' : ' disabled') + '>Отметить «Уже заказали»</button>' +
+          '<button type="button" class="btn btn-primary btn-small" data-wsp-order="' + group.key + '"' + (n ? '' : ' disabled') + '>Сформировать ' + (bis ? 'единый ' : '') + 'заказ и письмо (' + n + ')</button></div></div>';
+      }
     }
     return html + '</section>';
   }
@@ -1148,6 +1382,7 @@
   }
   function supUnselect(lines) { lines.forEach(function (l) { delete st.sup.sel[l.key]; }); }
   function handleSupplierClick(e) {
+    if (handleUtmClick(e)) return true;
     if (handleBisClick(e)) return true;
     var sortBtn = e.target.closest('[data-wsp-sort]');
     if (sortBtn) { st.sup.sort = sortBtn.getAttribute('data-wsp-sort') === 'alpha' ? 'alpha' : 'size'; renderKeepScroll(); return true; }
@@ -1198,6 +1433,7 @@
     bindBis(root);
     root.querySelectorAll('[data-part]').forEach(function (el) { el.indeterminate = true; });
     root.addEventListener('change', function (e) {
+      if (handleUtmChange(e)) return;
       var el = e.target;
       if (el.hasAttribute('data-wsp-contract')) { st.sup.contractId = el.value; renderKeepScroll(); return; }
       if (el.hasAttribute('data-wsp-all')) { var g = supGroup(el.getAttribute('data-wsp-all')); if (g) supSelect(g.rows, el.checked); return; }
@@ -1473,6 +1709,7 @@
     var html, focus = st.view === 'suppliers' ? focusSnapshot() : null;
     if (st.view === 'landing') html = renderLanding();
     else if (st.view === 'suppliers') html = renderSuppliers();
+    else if (st.view === 'utm') html = renderUtmView();
     else if (st.view === 'list') html = renderList();
     else if (st.view === 'in_transit') html = renderTransit();
     else if (st.view === 'inactive_bom') html = renderInactiveBom();
@@ -1872,9 +2109,16 @@
     var root = st.container.querySelector('.wtb-root');
     if (!root) return;
     if (st.view === 'suppliers') bindSuppliers(root);
+    if (st.view === 'utm') {
+      root.querySelectorAll('[data-part]').forEach(function (el) { el.indeterminate = true; });
+      root.addEventListener('change', function (e) { handleUtmChange(e); });
+      var us = root.querySelector('[data-utm-search]');
+      if (us) us.addEventListener('input', function (e) { st.utm.q = e.target.value || ''; renderKeepScroll(); });
+    }
     root.addEventListener('click', function (e) {
       if (handleLinkClick(e)) return;
       if (st.view === 'suppliers' && handleSupplierClick(e)) return;
+      if (st.view === 'utm' && handleUtmClick(e)) return;
       if (handleProcurementClick(e)) return;
       var viewBtn = e.target.closest('[data-wtb-view]');
       if (viewBtn) { e.preventDefault(); setView(viewBtn.getAttribute('data-wtb-view')).catch(actionError); return; }
@@ -2131,9 +2375,9 @@
   async function refreshCurrent() {
     var view = st.view, contractId = st.contractId, seq = st.loadSeq, turn = ++st.refreshSeq;
     // «По поставщикам» — один запрос: в нём и договоры, и все изделия.
-    var landing = view === 'suppliers' ? null : await wtbGet(), tree = null;
+    var landing = (view === 'suppliers' || view === 'utm') ? null : await wtbGet(), tree = null;
     if (contractId) tree = await wtbGet({ contract_id: contractId });
-    else if (view === 'list' || view === 'products' || view === 'suppliers') tree = await wtbGet({ view: 'products' });
+    else if (view === 'list' || view === 'products' || view === 'suppliers' || view === 'utm') tree = await wtbGet({ view: 'products' });
     // Пока грузили, человек мог уйти на другой договор/вкладку — не затираем его выбор.
     if (turn !== st.refreshSeq || seq !== st.loadSeq || view !== st.view || contractId !== st.contractId) return;
     if (landing) st.landing = landing;
@@ -3372,4 +3616,14 @@
       itemChoices: choices, itemLabel: row ? ((row.contract_number ? row.contract_number + ' · ' : '') + productName(row)) : '' });
     return true;
   }
+
+  window.__wtbUtm = {
+    isUtmGroup: isUtmGroup,
+    utmKitsFiltered: utmKitsFiltered,
+    utmTable: utmTable,
+    utmFootHtml: utmFootHtml,
+    buildUtmOrderPayload: buildUtmOrderPayload,
+    renderUtmView: renderUtmView,
+    st: st
+  };
 })();
