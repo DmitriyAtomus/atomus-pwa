@@ -375,6 +375,7 @@
         position_no: row.position_no,
         qty: toOrder(ch),
         unit: ch.unit || row.unit,
+        invoiceUnit: ch.invoice_unit,
         supplier_id: ch.body_bundle ? (ch.body_bundle.supplier_id || null) : (ch.supplier_id || row.supplier_id || null),
         supplier_name: ch.body_bundle ? ch.body_bundle.supplier_name : (ch.supplier_name || row.supplier_name || ''),
         body_bundle: ch.body_bundle || null,
@@ -394,6 +395,7 @@
       position_no: row.position_no,
       qty: toOrder(row),
       unit: row.unit,
+      invoiceUnit: row.invoice_unit,
       supplier_id: row.supplier_id || null,
       supplier_name: row.supplier_name || '',
       contract_number: row.contract_number,
@@ -2211,25 +2213,254 @@
     return true;
   }
 
+  // ── v2.46.342: модалка «Резерв под изделие» — выбор позиций и количества ──
+  var rsv = null;
+
+  function rsvNum(v) { var x = Number(String(v == null ? '' : v).replace(',', '.')); return isFinite(x) ? x : 0; }
+  function rsvRound(v) { return Math.round(v * 1000) / 1000; }
+  function rsvNorm(s) { return String(s == null ? '' : s).toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ').trim(); }
+  function rsvPlural(n, one, few, many) {
+    var a = Math.abs(n) % 100, b = a % 10;
+    if (a > 10 && a < 20) return many;
+    if (b === 1) return one;
+    if (b > 1 && b < 5) return few;
+    return many;
+  }
+
+  function reserveRowsFromPreview(preview, row, componentId) {
+    var children = (row && row.children) || [];
+    return ((preview && preview.items) || []).map(function (it, idx) {
+      var ch = children.find(function (c) { return Number(c.component_id) === Number(it.component_id); }) || {};
+      var available = rsvNum(it.available != null ? it.available : it.qty);
+      var need = rsvNum(it.need != null ? it.need : (ch.remaining_need != null ? ch.remaining_need : ch.need));
+      if (!(need > 0)) need = available;
+      need = Math.max(need, available);
+      var free = it.free != null ? rsvNum(it.free) : Math.max(available, rsvNum(ch.stock_free));
+      if (available + 1e-9 < need) free = available;
+      free = Math.max(free, available);
+      var max = rsvRound(Math.min(need, free, available));
+      return {
+        component_id: Number(it.component_id), name: it.name || ch.name || '', sku: it.sku || ch.sku || '',
+        unit: it.unit || ch.unit || 'шт.', need: rsvRound(need), free: rsvRound(free), available: rsvRound(available),
+        max: max, qty: max, checked: max > 0, partial: free + 1e-9 < need, order: idx
+      };
+    }).filter(function (r) { return !componentId || r.component_id === Number(componentId); });
+  }
+
+  function reserveSorted(rows) {
+    return rows.slice().sort(function (a, b) { return (b.partial - a.partial) || (a.order - b.order); });
+  }
+
+  function reserveVisible(rows, filter, q) {
+    var query = rsvNorm(q);
+    return reserveSorted(rows).filter(function (r) {
+      if (filter === 'full' && r.partial) return false;
+      if (filter === 'partial' && !r.partial) return false;
+      if (query && rsvNorm(r.name + ' ' + r.sku).indexOf(query) < 0) return false;
+      return true;
+    });
+  }
+
+  function reserveEffective(r) { return r.checked ? Math.max(0, Math.min(rsvNum(r.qty), r.max)) : 0; }
+
+  function reserveAfter(r) {
+    var take = reserveEffective(r);
+    var after = rsvRound(Math.max(0, r.free - take));
+    var zero = take > 0 && after <= 1e-9;
+    return { free: r.free, after: after, zero: zero, badge: zero ? (r.partial ? 'short' : 'zero') : '' };
+  }
+
+  function reserveSummary(rows) {
+    var sel = rows.filter(function (r) { return reserveEffective(r) > 0; });
+    var units = rsvRound(sel.reduce(function (s, r) { return s + reserveEffective(r); }, 0));
+    var left = rows.map(function (r) { return { r: r, left: rsvRound(r.need - reserveEffective(r)) }; })
+      .filter(function (x) { return x.left > 1e-9; });
+    var leftUnits = rsvRound(left.reduce(function (s, x) { return s + x.left; }, 0));
+    var text = '';
+    if (left.length === 1) text = 'После резерва к закупке останется 1 позиция (' + left[0].r.name + ' — ' + fmt(left[0].left) + ' ' + unit(left[0].r.unit) + ')';
+    else if (left.length > 1) text = 'После резерва к закупке останется ' + left.length + ' ' + rsvPlural(left.length, 'позиция', 'позиции', 'позиций') + ' (' + fmt(leftUnits) + ' ' + (left.every(function (x) { return unit(x.r.unit) === unit(left[0].r.unit); }) ? unit(left[0].r.unit) : 'ед.') + ')';
+    return { selected: sel.length, total: rows.length, units: units, leftPositions: left.length, leftUnits: leftUnits, leftText: text,
+      main: 'Выбрано: ' + sel.length + ' из ' + rows.length + ' ' + rsvPlural(rows.length, 'позиции', 'позиций', 'позиций') + ' · ' + fmt(units) + ' ед. в резерв' };
+  }
+
+  function reservePayload(base, rows) {
+    var items = rows.filter(function (r) { return reserveEffective(r) > 0; })
+      .map(function (r) { return { component_id: r.component_id, qty: rsvRound(reserveEffective(r)) }; });
+    return Object.assign({}, base, { dry_run: false, items: items });
+  }
+
+  function rsvStockHtml(r) {
+    var a = reserveAfter(r);
+    if (a.badge === 'zero') return '<span class="rsv-badge-zero">' + fmt(a.free) + ' → 0 (под ноль)</span>';
+    if (a.badge === 'short') return '<span class="rsv-badge-short">' + fmt(a.free) + ' → 0</span>';
+    return '<span class="rsv-stock-free' + (a.free > 0 ? '' : ' is-empty') + '">' + fmt(a.free) + '</span><span class="rsv-arrow">→</span><span class="rsv-after">ост. ' + fmt(a.after) + '</span>';
+  }
+
+  function rsvRowHtml(r) {
+    var u = unit(r.unit);
+    var short = rsvRound(r.need - r.free);
+    return '<tr class="' + (r.partial ? 'rsv-partial' : '') + (r.checked ? '' : ' rsv-off') + '" data-rsv-row="' + r.component_id + '">' +
+      '<td class="rsv-c"><input type="checkbox" class="rsv-cb' + (r.partial ? ' warn' : '') + '" data-rsv-check="' + r.component_id + '" aria-label="Резервировать: ' + _esc(r.name) + '"' + (r.checked ? ' checked' : '') + '></td>' +
+      '<td class="rsv-name-cell"><div class="rsv-name">' + _esc(r.name) + '</div>' +
+        (r.sku && rsvNorm(r.name).indexOf(rsvNorm(r.sku)) < 0 ? '<div class="rsv-sku">' + _esc(r.sku) + '</div>' : '') +
+        (r.partial ? '<div class="rsv-note">На складе не хватает ' + fmt(short) + ' ' + u + ' — они останутся в «Что закупить»</div>' : '') + '</td>' +
+      '<td class="rsv-num rsv-need">' + fmt(r.need) + ' ' + u + '</td>' +
+      '<td class="rsv-num rsv-stock" data-rsv-stock="' + r.component_id + '">' + rsvStockHtml(r) + '</td>' +
+      '<td class="rsv-num"><label class="rsv-qty' + (r.partial ? ' partial' : '') + (r.checked ? '' : ' off') + '"><input type="number" inputmode="decimal" min="0" max="' + r.max + '" step="any" data-rsv-qty="' + r.component_id + '" value="' + fmt(r.qty).replace(',', '.') + '" aria-label="В резерв: ' + _esc(r.name) + '"><span class="rsv-unit">' + u + '</span></label></td>' +
+      '</tr>';
+  }
+
+  function rsvFind(id) { return rsv.rows.find(function (r) { return r.component_id === Number(id); }); }
+
+  function rsvRenderTable() {
+    var box = rsv.box;
+    var vis = reserveVisible(rsv.rows, rsv.filter, rsv.q);
+    var tb = box.querySelector('[data-rsv-tbody]');
+    tb.innerHTML = vis.length ? vis.map(rsvRowHtml).join('') : '<tr><td colspan="5" class="rsv-empty">Ничего не найдено</td></tr>';
+    rsvSyncHead();
+  }
+
+  function rsvSyncHead() {
+    var box = rsv.box;
+    var vis = reserveVisible(rsv.rows, rsv.filter, rsv.q);
+    var all = box.querySelector('[data-rsv-all]');
+    var on = vis.filter(function (r) { return r.checked; }).length;
+    if (all) { all.checked = vis.length > 0 && on === vis.length; all.indeterminate = on > 0 && on < vis.length; all.disabled = !vis.length; }
+    box.querySelectorAll('[data-rsv-filter]').forEach(function (b) {
+      var active = b.getAttribute('data-rsv-filter') === rsv.filter;
+      b.classList.toggle('active', active); b.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+    rsvSyncFooter();
+  }
+
+  function rsvSyncFooter() {
+    var s = reserveSummary(rsv.rows);
+    var box = rsv.box;
+    box.querySelector('[data-rsv-main]').textContent = s.main;
+    var sub = box.querySelector('[data-rsv-sub]');
+    sub.textContent = s.leftText; sub.hidden = !s.leftText;
+    var btn = box.querySelector('[data-confirm-reserve]');
+    btn.textContent = 'Зарезервировать (' + s.selected + ')';
+    btn.disabled = s.selected === 0 || rsv.busy;
+  }
+
+  function rsvSyncRow(r) {
+    var tr = rsv.box.querySelector('[data-rsv-row="' + r.component_id + '"]');
+    if (!tr) return;
+    tr.querySelector('[data-rsv-stock]').innerHTML = rsvStockHtml(r);
+    var cb = tr.querySelector('[data-rsv-check]'); cb.checked = r.checked;
+    tr.classList.toggle('rsv-off', !r.checked);
+    var lab = tr.querySelector('.rsv-qty'); lab.classList.toggle('off', !r.checked);
+    var inp = tr.querySelector('[data-rsv-qty]');
+    if (document.activeElement !== inp) inp.value = fmt(r.qty).replace(',', '.');
+  }
+
+  function rsvBind() {
+    var box = rsv.box;
+    // .wtb-modal гасит всплытие (onclick=stopPropagation), поэтому слушаем фазу перехвата
+    box.addEventListener('click', function (e) {
+      var f = e.target.closest('[data-rsv-filter]');
+      if (f) { rsv.filter = f.getAttribute('data-rsv-filter'); rsvRenderTable(); }
+    }, true);
+    box.addEventListener('input', function (e) {
+      var t = e.target;
+      if (t.matches('[data-rsv-search]')) { rsv.q = t.value; rsvRenderTable(); return; }
+      if (t.matches('[data-rsv-qty]')) {
+        var r = rsvFind(t.getAttribute('data-rsv-qty')); if (!r) return;
+        var raw = String(t.value).replace(',', '.');
+        if (raw === '' || raw === '-' ) { r.qty = 0; r.checked = false; rsvSyncRow(r); rsvSyncHead(); return; }
+        var v = Number(raw);
+        if (!isFinite(v)) return;
+        if (v > r.max) { v = r.max; t.value = String(v); }
+        if (v < 0) { v = 0; t.value = '0'; }
+        r.qty = rsvRound(v);
+        r.checked = r.qty > 0;
+        rsvSyncRow(r); rsvSyncHead();
+      }
+    }, true);
+    box.addEventListener('change', function (e) {
+      var t = e.target;
+      if (t.matches('[data-rsv-qty]')) {
+        var r0 = rsvFind(t.getAttribute('data-rsv-qty')); if (!r0) return;
+        t.value = fmt(r0.qty).replace(',', '.');
+        return;
+      }
+      if (t.matches('[data-rsv-check]')) {
+        var r = rsvFind(t.getAttribute('data-rsv-check')); if (!r) return;
+        r.checked = t.checked;
+        if (r.checked && !(r.qty > 0)) r.qty = r.max;
+        rsvSyncRow(r); rsvSyncHead();
+        return;
+      }
+      if (t.matches('[data-rsv-all]')) {
+        var vis = reserveVisible(rsv.rows, rsv.filter, rsv.q);
+        var on = t.checked;
+        vis.forEach(function (r) { r.checked = on; if (on && !(r.qty > 0)) r.qty = r.max; });
+        rsvRenderTable();
+      }
+    }, true);
+  }
+
+  function reserveModalHtml(row, preview) {
+    var contract = (row && row.contract_number) || preview.contract_number || '';
+    var name = row ? productName(row) : (preview.item_name || '');
+    var series = Number((row && row.qty) || preview.item_qty) || 0;
+    var n = rsv.rows.length;
+    var full = rsv.rows.filter(function (r) { return !r.partial; }).length;
+    var partial = n - full;
+    var sub = '<strong>' + _esc(name) + '</strong>' +
+      (series > 1 ? '<span class="rsv-dot">•</span><span>Серия × ' + fmt(series) + ' ' + unit((row && row.unit) || preview.item_unit) + '</span>' : '') +
+      '<span class="rsv-dot">•</span><span>' + n + ' ' + rsvPlural(n, 'позиция', 'позиции', 'позиций') + ' со склада</span>';
+    return '<section class="rsv-modal" role="dialog" aria-modal="true" aria-labelledby="rsv-title">' +
+      '<div class="rsv-head"><div class="rsv-head-top"><div class="rsv-title-block">' +
+        '<h3 id="rsv-title" class="rsv-title">Резерв под изделие' + (contract ? ' <span class="rsv-contract">' + _esc(contract) + '</span>' : '') + '</h3>' +
+        '<div class="rsv-sub">' + sub + '</div></div>' +
+        '<button type="button" class="rsv-close" data-wtb-close aria-label="Закрыть">✕</button></div>' +
+      (n ? '<div class="rsv-toolbar"><div class="rsv-pills" role="group" aria-label="Фильтр позиций">' +
+        '<button type="button" class="rsv-pill all" data-rsv-filter="all">Все <span class="cnt">' + n + '</span></button>' +
+        '<button type="button" class="rsv-pill ok" data-rsv-filter="full">✓ Хватает полностью <span class="cnt">' + full + '</span></button>' +
+        '<button type="button" class="rsv-pill warn" data-rsv-filter="partial">⚠ Частично <span class="cnt">' + partial + '</span></button>' +
+        '</div><label class="rsv-search"><span aria-hidden="true">🔍</span><input type="search" data-rsv-search placeholder="Поиск позиции…" aria-label="Поиск позиции"></label></div>' : '') +
+      '</div>' +
+      '<div class="rsv-table-wrap">' + (n ?
+        '<table class="rsv-table"><thead><tr>' +
+          '<th class="rsv-c"><input type="checkbox" class="rsv-cb" data-rsv-all aria-label="Выбрать все"></th>' +
+          '<th>Комплектующая</th><th class="rsv-num">Нужно</th><th class="rsv-num">Свободно → после</th><th class="rsv-num">В резерв</th>' +
+        '</tr></thead><tbody data-rsv-tbody></tbody></table>' :
+        '<div class="wtb-empty rsv-empty-all">Всё доступное уже закреплено. Новый резерв не требуется.</div>') + '</div>' +
+      '<div class="wtb-action-error rsv-error" role="alert" data-reserve-error hidden></div>' +
+      '<div class="rsv-foot"><div class="rsv-summary">' + (n ? '<div class="rsv-main" data-rsv-main></div><div class="rsv-foot-sub" data-rsv-sub hidden></div>' : '') + '</div>' +
+        '<div class="rsv-actions"><button type="button" class="rsv-btn" data-wtb-close>Отмена</button>' +
+        (n ? '<button type="button" class="rsv-btn primary" data-confirm-reserve>Зарезервировать (' + n + ')</button>' : '') + '</div></div>' +
+      '</section>';
+  }
+
   async function startReserve(row, componentId) {
     var body = { dry_run: true, contract_id: row.contract_id, contract_item_id: row.contract_item_id };
     if (componentId) body.component_id = componentId;
     var preview = successfulPost(await apiPost('/api/supply/what-to-buy/reserve', body));
-    var html = '<div class="wtb-modal-h"><h3>Резерв под изделие</h3><button type="button" class="modal-close" data-wtb-close aria-label="Закрыть"><i class="ti ti-x"></i></button></div>' +
-      '<div class="wtb-modal-lead">' + _esc(productName(row)) + ' · договор ' + _esc(row.contract_number) + '</div><div class="wtb-modal-b">';
-    (preview.items || []).forEach(function (item) { html += '<div class="wtb-min-row"><b>' + _esc(item.name) + '</b><span>' + fmt(item.qty) + ' ' + unit(item.unit) + '</span></div>'; });
-    if (!preview.items_count) html += '<div class="wtb-empty">Всё доступное уже закреплено. Новый резерв не требуется.</div>';
-    html += '<div class="wtb-action-error" role="alert" data-reserve-error hidden></div></div><div class="wtb-modal-f"><button type="button" data-wtb-close>Отмена</button>' +
-      (preview.items_count ? '<button type="button" class="btn btn-primary" data-confirm-reserve>Зарезервировать</button>' : '') + '</div>';
-    var box = wtbModal(html); modalCloseButtons(box);
+    var rows = reserveRowsFromPreview(preview, row, componentId);
+    rsv = { box: null, rows: rows, filter: 'all', q: '', busy: false, body: body };
+    var box = wtbModal(reserveModalHtml(row, preview));
+    box.querySelector('.wtb-modal').classList.add('wtb-reserve-modal');
+    modalCloseButtons(box);
+    rsv.box = box;
+    if (!rows.length) return;
+    rsvBind();
+    rsvRenderTable();
     var confirm = box.querySelector('[data-confirm-reserve]');
-    if (confirm) confirm.onclick = async function () {
-      confirm.disabled = true;
+    confirm.onclick = async function () {
+      var payload = reservePayload(body, rsv.rows);
+      if (!payload.items.length) return;
+      rsv.busy = true; confirm.disabled = true;
       try {
-        var result = successfulPost(await apiPost('/api/supply/what-to-buy/reserve', Object.assign({}, body, { dry_run: false })));
-        closeWtbModal(); await refreshCurrent();
+        var result = successfulPost(await apiPost('/api/supply/what-to-buy/reserve/selective', payload));
+        closeWtbModal(); rsv = null; await refreshCurrent();
         if (typeof showToast === 'function') showToast('Закреплено со склада: ' + positionText(result.items_count), 'success');
-      } catch (error) { confirm.disabled = false; var warning = box.querySelector('[data-reserve-error]'); warning.hidden = false; warning.textContent = error.message; }
+      } catch (error) {
+        if (rsv) rsv.busy = false;
+        confirm.disabled = false; var warning = box.querySelector('[data-reserve-error]'); warning.hidden = false; warning.textContent = error.message;
+      }
     };
   }
 
@@ -2366,7 +2597,14 @@
     return '<span class="wtb-pill ' + (invoice.paid ? 'ok">Оплачен' : 'wait">' + _esc(orderStatusRu(invoice.status)) ) + '</span>';
   }
 
-  function openInvoicePicker(box, currentId, onPick) {
+  var invoiceUnits = new Set("шт компл комплект упак упаковка м м² м³ кг л ч усл мм см г т пара рулон лист набор бухта".split(" "));
+  function sameInvoiceUnit(sourceUnit, line) {
+    function normalize(value) { return String(value || '').trim().toLowerCase().replace(/\.+$/, ''); }
+    var unit = normalize(sourceUnit);
+    return invoiceUnits.has(unit) && unit === normalize(line.invoiceUnit === undefined ? line.unit : line.invoiceUnit);
+  }
+
+  function openInvoicePicker(box, currentId, onPick, needLines) {
     var modal = box.querySelector('.wtb-modal');
     var original = Array.from(modal.children);
     original.forEach(function (el) { el.hidden = true; });
@@ -2401,10 +2639,160 @@
       }).join('') || '<div class="wtb-empty">Счета не найдены</div>';
       if (more) results.insertAdjacentHTML('beforeend', '<div class="wtb-empty">Уточните запрос, чтобы увидеть остальные счета</div>');
     }
+    needLines = needLines || [];
+    var flex = { mode: null, manual: {}, create: {}, data: null };
+    function normName(v) { return String(v || '').trim().toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' '); }
+    function lineNeed(line) { return Number(line.invoiceQty != null ? line.invoiceQty : line.qty) || Number(line.qty) || 0; }
+    function freeItemsOf(data) {
+      if (Array.isArray(data.free_items)) return data.free_items;
+      return (data.items || []).filter(function (item) { return item.id && item.available; }).map(function (item) {
+        return Object.assign({}, item, { order_item_id: item.id, free_qty: item.remaining_qty != null ? item.remaining_qty : item.qty });
+      });
+    }
+    function autoMatched(line, free) {
+      return free.some(function (item) {
+        if (!sameInvoiceUnit(item.unit, line)) return false;
+        if (line.component_id && item.component_id) return Number(item.component_id) === Number(line.component_id);
+        return normName(item.name) === normName(line.name);
+      });
+    }
+    function openOrderLink(id) {
+      if (typeof openSupplyOrder !== 'function') return;
+      details.insertAdjacentHTML('beforeend', '<button type="button" data-picker-open-order class="wtb-link">Открыть карточку закупки</button>');
+      details.querySelector('[data-picker-open-order]').onclick = function () { closeWtbModal(); openSupplyOrder(id); };
+    }
+    function renderFlex(data, id) {
+      var free = freeItemsOf(data);
+      var rows = data.items || [];
+      var hasRows = data.has_order_items != null ? !!data.has_order_items : rows.some(function (item) { return !!item.id; });
+      var statusOk = data.can_link !== false || free.length > 0 || !hasRows;
+      flex.manual = {}; flex.create = {}; flex.mode = null;
+      if (!hasRows && needLines.length && data.can_create_items !== false && statusOk) {
+        flex.mode = 'create';
+        var html = '<div class="wtb-flex-block wtb-flex-create" data-flex-create><b>В счёте ещё нет строк — добавим выбранные позиции прямо в этот счёт при привязке</b>' +
+          '<small>Проверьте количество и при желании укажите цену. После привязки позиции появятся в «В пути» по этому счёту.</small>';
+        needLines.forEach(function (line, i) {
+          var need = lineNeed(line);
+          flex.create[i] = { checked: true, qty: need, price: '' };
+          html += '<div class="wtb-flex-row"><label class="wtb-flex-check"><input type="checkbox" data-create-check="' + i + '" checked aria-label="Добавить ' + _esc(line.name) + '"></label>' +
+            '<span class="wtb-flex-name"><b>' + _esc(line.name) + '</b><small>' + _esc(line.contract_number || '') + (line.product_name ? ' → ' + _esc(line.product_name) : '') + '</small></span>' +
+            '<label class="wtb-flex-field">Кол-во, ' + unit(line.unit) + '<input type="number" min="0.001" max="' + need + '" step="any" value="' + need + '" data-create-qty="' + i + '" aria-label="Количество: ' + _esc(line.name) + '"></label>' +
+            '<label class="wtb-flex-field">Цена, ₽<input type="number" min="0" step="any" placeholder="необязательно" data-create-price="' + i + '" aria-label="Цена: ' + _esc(line.name) + '"></label></div>';
+        });
+        details.insertAdjacentHTML('beforeend', html + '</div><div class="wtb-flex-hint" data-flex-hint aria-live="polite"></div>');
+      } else if (hasRows && free.length && needLines.length && needLines.some(function (line) { return !line.direct_purchase && !autoMatched(line, free); })) {
+        flex.mode = 'manual';
+        var unmatched = needLines.filter(function (line) { return !autoMatched(line, free); });
+        var html = '<div class="wtb-flex-block wtb-flex-manual" data-flex-manual><b>Свободные позиции счёта — сопоставьте вручную</b>' +
+          '<small>Название у поставщика может отличаться от договора. Отметьте строку счёта, которая соответствует позиции договора, и укажите количество к привязке.</small>' +
+          '<div class="wtb-flex-needs">Позиции договора: ' + unmatched.map(function (line) {
+            return '<span>' + _esc(line.name) + ' · нужно ' + fmt(lineNeed(line)) + ' ' + unit(line.unit) + '</span>';
+          }).join('') + '</div>';
+        free.forEach(function (item) {
+          var fid = Number(item.order_item_id || item.id);
+          var options = needLines.map(function (line, i) {
+            return '<option value="' + i + '">' + _esc(line.name) + ' · нужно ' + fmt(lineNeed(line)) + ' ' + unit(line.unit) + '</option>';
+          }).join('');
+          var defIdx = needLines.findIndex(function (line) { return !autoMatched(line, free); });
+          if (defIdx < 0) defIdx = 0;
+          html += '<div class="wtb-flex-row wtb-flex-free" data-free-row="' + fid + '"><label class="wtb-flex-check"><input type="checkbox" data-free-check="' + fid + '" aria-label="Сопоставить ' + _esc(item.name) + '"></label>' +
+            '<span class="wtb-flex-name"><b>' + _esc(item.name) + '</b><small>свободно ' + fmt(item.free_qty) + ' ' + unit(item.unit) +
+            (item.price != null && item.price !== '' ? ' · ' + fmt(item.price) + ' ₽' : '') + (item.article ? ' · арт. ' + _esc(item.article) : '') + '</small></span>' +
+            '<label class="wtb-flex-field">Позиция договора<select data-free-target="' + fid + '" disabled>' + options + '</select></label>' +
+            '<label class="wtb-flex-field">К привязке, ' + unit(item.unit) + '<input type="number" min="0.001" step="any" data-free-qty="' + fid + '" disabled></label></div>';
+          flex.manual[fid] = { checked: false, target: defIdx, qty: 0, free: Number(item.free_qty) || 0, name: item.name, unit: item.unit };
+        });
+        details.insertAdjacentHTML('beforeend', html + '</div><div class="wtb-flex-hint" data-flex-hint aria-live="polite"></div>');
+        free.forEach(function (item) {
+          var fid = Number(item.order_item_id || item.id);
+          var sel = details.querySelector('[data-free-target="' + fid + '"]');
+          sel.value = String(flex.manual[fid].target);
+          var q = details.querySelector('[data-free-qty="' + fid + '"]');
+          q.value = defaultBindQty(fid);
+        });
+      }
+      updateFlex();
+      if (flex.mode) {
+        details.oninput = details.onchange = function (event) { onFlexEdit(event); };
+      }
+    }
+    function defaultBindQty(fid) {
+      var m = flex.manual[fid];
+      var line = needLines[m.target] || {};
+      return sameInvoiceUnit(m.unit, line) ? Math.min(m.free, lineNeed(line) || m.free) : 0;
+    }
+    function onFlexEdit(event) {
+      var t = event.target;
+      if (flex.mode === 'create') {
+        var ci = t.getAttribute('data-create-check'), qi = t.getAttribute('data-create-qty'), pi = t.getAttribute('data-create-price');
+        if (ci != null) { flex.create[ci].checked = t.checked; details.querySelector('[data-create-qty="' + ci + '"]').disabled = !t.checked; }
+        if (qi != null) flex.create[qi].qty = t.value;
+        if (pi != null) flex.create[pi].price = t.value;
+      } else if (flex.mode === 'manual') {
+        var fc = t.getAttribute('data-free-check'), ft = t.getAttribute('data-free-target'), fq = t.getAttribute('data-free-qty');
+        if (fc != null) {
+          var m = flex.manual[fc];
+          m.checked = t.checked;
+          details.querySelector('[data-free-target="' + fc + '"]').disabled = !t.checked;
+          var q = details.querySelector('[data-free-qty="' + fc + '"]');
+          q.disabled = !t.checked;
+          if (t.checked && !(Number(q.value) > 0)) q.value = defaultBindQty(fc);
+          m.qty = q.value;
+          details.querySelector('[data-free-row="' + fc + '"]').classList.toggle('on', t.checked);
+        }
+        if (ft != null) {
+          flex.manual[ft].target = Number(t.value);
+          var q2 = details.querySelector('[data-free-qty="' + ft + '"]');
+          q2.value = defaultBindQty(ft); flex.manual[ft].qty = q2.value;
+        }
+        if (fq != null) flex.manual[fq].qty = t.value;
+      }
+      updateFlex();
+    }
+    function updateFlex() {
+      if (!flex.mode || !chosen) return;
+      var hint = details.querySelector('[data-flex-hint]');
+      var parts = [], ok = false, bad = '';
+      if (flex.mode === 'create') {
+        Object.keys(flex.create).forEach(function (i) {
+          var c = flex.create[i], line = needLines[i];
+          if (!c.checked) return;
+          if (!sameInvoiceUnit(line.unit, line)) { bad = 'У позиции договора должна быть известна единица измерения'; return; }
+          var q = Number(c.qty);
+          if (!(q > 0) || q > lineNeed(line) + 1e-9) { bad = 'Количество для «' + line.name + '» должно быть от 0 до ' + fmt(lineNeed(line)); return; }
+          if (c.price !== '' && !(Number(c.price) >= 0)) { bad = 'Цена не может быть отрицательной'; return; }
+          ok = true;
+          parts.push('«' + line.name + '» — ' + fmt(q) + ' ' + unit(line.unit) + (c.price !== '' ? ' по ' + fmt(Number(c.price)) + ' ₽' : ''));
+        });
+        if (hint) hint.textContent = bad || (ok ? 'Будет добавлено в счёт и привязано: ' + parts.join('; ') + '.' : 'Отметьте хотя бы одну позицию для добавления в счёт.');
+      } else {
+        var usedTargets = {};
+        Object.keys(flex.manual).forEach(function (fid) {
+          var m = flex.manual[fid];
+          if (!m.checked) return;
+          var line = needLines[m.target], q = Number(m.qty);
+          if (!line) { bad = 'Выберите позицию договора'; return; }
+          if (!sameInvoiceUnit(m.unit, line)) { bad = 'Единицы измерения счёта и потребности должны быть известны и совпадать'; return; }
+          if (usedTargets[m.target]) { bad = 'Одна позиция договора сопоставлена с несколькими строками счёта'; return; }
+          usedTargets[m.target] = true;
+          if (!(q > 0) || q > m.free + 1e-9) { bad = 'Количество к привязке для «' + m.name + '» должно быть от 0 до ' + fmt(m.free); return; }
+          if (q > lineNeed(line) + 1e-9) { bad = 'Количество к привязке больше потребности «' + line.name + '» (' + fmt(lineNeed(line)) + ')'; return; }
+          ok = true;
+          parts.push('«' + m.name + '» → «' + line.name + '» · ' + fmt(q) + ' ' + unit(line.unit));
+        });
+        var anyAuto = needLines.some(function (line) { return autoMatched(line, freeItemsOf(flex.data || {})); });
+        if (!ok && !bad && anyAuto) ok = true;
+        if (hint) hint.textContent = bad || (parts.length ? 'Будет сопоставлено: ' + parts.join('; ') + '.'
+          : ok ? 'Совпавшие по названию позиции будут привязаны автоматически.' : 'Отметьте строку счёта, чтобы сопоставить её с позицией договора.');
+      }
+      if (hint) hint.classList.toggle('bad', !!bad);
+      confirm.disabled = !ok || !!bad;
+    }
     async function openDetails(id) {
       var request = ++detailSeq;
       choiceId = id; chosen = null; confirm.disabled = true;
       details.textContent = 'Загрузка позиций…';
+      details.oninput = details.onchange = null;
       try {
         var data = await apiGet('/api/supply/what-to-buy/invoices?id=' + Number(id));
         if (request !== detailSeq || !panel.isConnected) return;
@@ -2412,6 +2800,7 @@
         chosen = Object.assign({}, data.invoice, {
           availableItems: (data.items || []).filter(function (item) { return item.id && item.available; })
         });
+        flex.data = data;
         var items = (data.items || []).map(function (item) {
           return '<div class="wtb-invoice-item"><span>' + _esc(item.name) + '</span><b>' +
             (item.qty == null ? 'Количество не указано' : fmt(item.qty) + ' ' + unit(item.unit)) + '</b></div>';
@@ -2420,9 +2809,19 @@
           '<div>' + _esc(chosen.supplier_name) + ' · ' + _esc(invoiceDate(chosen.invoice_date)) + '</div>' +
           '<h4>Позиции счёта</h4>' + (items || 'Позиции в заказе ещё не заведены');
         confirm.disabled = data.can_link === false || !items;
-        if (confirm.disabled && typeof openSupplyOrder === 'function') {
-          details.insertAdjacentHTML('beforeend', '<p>Свободных подтверждённых позиций нет.</p><button type="button" data-picker-open-order class="wtb-link">Открыть карточку закупки</button>');
-          details.querySelector('[data-picker-open-order]').onclick = function () { closeWtbModal(); openSupplyOrder(id); };
+        var free = freeItemsOf(data);
+        var incompatibleUnits = needLines.length && free.length && !needLines.some(function (line) {
+          return free.some(function (item) { return sameInvoiceUnit(item.unit, line); });
+        });
+        if (incompatibleUnits) confirm.disabled = true;
+        renderFlex(data, id);
+        if (confirm.disabled && !flex.mode) {
+          details.insertAdjacentHTML('beforeend', incompatibleUnits
+            ? '<p>Единицы измерения счёта и потребности должны быть известны и совпадать.</p>'
+            : '<p>Свободных подтверждённых позиций нет.</p>');
+          openOrderLink(id);
+        } else if (flex.mode === 'create' && data.can_create_items === false) {
+          openOrderLink(id);
         }
       } catch (error) {
         if (request === detailSeq && panel.isConnected) details.textContent = error.message || 'Не удалось открыть счёт';
@@ -2461,7 +2860,24 @@
       timer = setTimeout(search, 220);
     };
     date.onchange = paid.onchange = function () { clearTimeout(timer); search(); };
-    confirm.onclick = function () { if (chosen) { var invoice = chosen; back(); onPick(invoice); } };
+    confirm.onclick = function () {
+      if (!chosen || confirm.disabled) return;
+      var invoice = chosen;
+      if (flex.mode === 'manual') {
+        invoice.flexManual = {};
+        Object.keys(flex.manual).forEach(function (fid) {
+          var m = flex.manual[fid];
+          if (m.checked) invoice.flexManual[m.target] = { invoice_line_id: Number(fid), qty: Number(m.qty), name: m.name };
+        });
+      } else if (flex.mode === 'create') {
+        invoice.flexCreate = {};
+        Object.keys(flex.create).forEach(function (i) {
+          var c = flex.create[i];
+          invoice.flexCreate[i] = { checked: c.checked, qty: Number(c.qty), price: c.price === '' ? null : Number(c.price) };
+        });
+      }
+      back(); onPick(invoice);
+    };
     search();
     query.focus();
   }
@@ -2523,14 +2939,24 @@
         var check = box.querySelector('[data-invoice-line="' + i + '"]');
         var qty = box.querySelector('[data-manual-qty="' + i + '"]');
         var limit = invoice ? line.invoiceQty : line.qty;
-        check.checked = true;
+        var manual = invoice && invoice.flexManual && invoice.flexManual[i];
+        var created = invoice && invoice.flexCreate && invoice.flexCreate[i];
+        check.checked = created ? !!created.checked : true;
         qty.disabled = !limit;
+        if (manual && limit) limit = Math.min(limit, Number(manual.qty) || limit);
+        if (created) {
+          limit = created.checked ? line.invoiceQty : 0;
+          qty.disabled = !created.checked;
+          if (created.checked) qty.value = created.qty;
+        }
         qty.max = limit;
-        qty.value = limit ? Math.min(Number(qty.value) || limit, limit) : '';
+        if (created && created.checked) qty.value = Math.min(Number(created.qty) || limit, limit);
+        else if (manual && limit) qty.value = Math.min(Number(manual.qty) || limit, limit);
+        else qty.value = limit ? Math.min(Number(qty.value) || limit, limit) : '';
         qty.closest('.wtb-manual-line').hidden = !limit && !invoice;
         var select = box.querySelector('[data-invoice-source="' + i + '"]');
         if (!select) return;
-        var available = invoice ? (invoice.availableItems || []) : [];
+        var available = invoice ? (invoice.availableItems || []).filter(function (item) { return sameInvoiceUnit(item.unit, line); }) : [];
         var matching = available.filter(function (item) { return item.name.trim().toLowerCase() === line.name.trim().toLowerCase(); });
         select.closest('label').hidden = available.length <= 1;
         select.innerHTML = '<option value="">По наименованию в договоре</option>' + available.map(function (item) {
@@ -2542,7 +2968,7 @@
       });
       preview();
     }
-    box.querySelector('[data-open-invoice-picker]').onclick = function () { openInvoicePicker(box, invoice && invoice.id, setInvoice); };
+    box.querySelector('[data-open-invoice-picker]').onclick = function () { openInvoicePicker(box, invoice && invoice.id, setInvoice, lines); };
     box.querySelector('[data-clear-invoice]').onclick = function () { setInvoice(null); };
     function body(dry) {
       var sid = invoice ? Number(invoice.supplier_id) : Number(supplier.value) || null;
@@ -2555,12 +2981,21 @@
         expected_date: box.querySelector('[data-manual-date]').value || null,
         append_order_id: append && append.value ? Number(append.value) : null,
         create_separate: !!(box.querySelector('[data-manual-separate]') || {}).checked,
+        create_items: invoice && invoice.flexCreate ? lines.flatMap(function (l, i) {
+          var c = invoice.flexCreate[i], input = box.querySelector('[data-manual-qty="' + i + '"]');
+          return c && c.checked && input && !input.disabled ? [{ contract_item_id: l.contract_item_id, component_id: l.component_id || null,
+            qty: Number(input.value), price: c.price == null ? null : c.price }] : [];
+        }) : undefined,
         items: lines.flatMap(function (l, i) {
           var input = box.querySelector('[data-manual-qty="' + i + '"]');
           var source = box.querySelector('[data-invoice-source="' + i + '"]');
-          return !input.disabled ? [Object.assign(linePayload(l, { supplier_id: sid }), {
+          if (input.disabled) return [];
+          var manual = invoice && invoice.flexManual && invoice.flexManual[i];
+          var payload = Object.assign(linePayload(l, { supplier_id: sid }), {
             qty: Number(input.value), invoice_line_id: invoice && source && source.value ? Number(source.value) : undefined
-          })] : [];
+          });
+          if (manual) { payload.invoice_line_id = Number(manual.invoice_line_id); payload.manual_match = true; }
+          return [payload];
         }) };
     }
     async function preview() {
