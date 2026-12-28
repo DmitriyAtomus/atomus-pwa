@@ -1,4 +1,4 @@
-// v2.46.343: «Производство → Главная» — серии, секции очереди, сворачивание пустых колонок, фильтры.
+// v2.46.344: «Производство → Главная» — серии, секции очереди, сворачивание пустых колонок, фильтры.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -92,13 +92,13 @@ test('плашка отгрузки берёт самую просроченну
   assert.equal(pb.ppbShipment([]), null);
 });
 
-test('файлы подключены, версия v2.46.343 одна и та же везде', () => {
+test('файлы подключены, версия v2.46.344 одна и та же везде', () => {
   assert.match(read('index.html'), /href="\/prod-board\.css"/);
   assert.match(read('index.html'), /src="\/prod-board\.js"/);
   assert.match(read('sw.js'), /'\/prod-board\.js',\n\s*'\/prod-board\.css'/);
   const v = JSON.parse(read('version.json'));
-  assert.deepEqual([v.version, v.date], ['v2.46.343', '27.12.2026']);
-  assert.match(read('app-1.js'), /const APP_VERSION = "v2\.46\.343"/);
-  assert.match(read('sw.js'), /atomus-v2\.46\.343/);
-  assert.match(read('app-3.js'), /const HELP_CHANGELOG = \[\s*\{version:'v2\.46\.343',date:'27\.12\.2026'/);
+  assert.deepEqual([v.version, v.date], ['v2.46.344', '28.12.2026']);
+  assert.match(read('app-1.js'), /const APP_VERSION = "v2\.46\.344"/);
+  assert.match(read('sw.js'), /atomus-v2\.46\.344/);
+  assert.match(read('app-3.js'), /const HELP_CHANGELOG = \[\s*\{version:'v2\.46\.344',date:'28\.12\.2026'/);
 });

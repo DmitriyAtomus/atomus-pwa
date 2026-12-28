@@ -14853,13 +14853,14 @@ function renderSiRecon(recon, invId) {
   }).join(' ');
   html += '<div class="si-recon-sum">';
   if (okAll) {
-    html += (okCard ? 'Всё сошлось. ' : 'УПД сверена со счётом. ') + (c.matched || 0) + ' из ' + (c.accepted_lines || 0) + ' строк разнесено.';
+    html += (okCard ? 'Всё сошлось. ' : 'УПД сверена со счётом. ') + (c.matched || 0) + ' из ' + (c.accepted_lines || 0) + ' строк разнесено.' + (c.to_stock ? ' На склад: ' + c.to_stock + '.' : '');
   } else {
     const bits = [];
     if (c.matched)   bits.push('разнесено ' + c.matched + ' из ' + (c.accepted_lines || 0));
     if (c.unmatched) bits.push('<b>не разнесено ' + c.unmatched + '</b>');
     if (partial.length) bits.push('<b>частично ' + partial.length + '</b>');
     if (c.short)     bits.push('<b>заказ ждёт ещё ' + c.short + '</b>');
+    if (c.to_stock)  bits.push('на склад ' + c.to_stock);
     html += bits.join(' · ');
   }
   if (orders) html += ' ' + orders;
@@ -14899,6 +14900,17 @@ function renderSiRecon(recon, invId) {
       html +=   '</div>';
       html +=   '<div class="si-recon-qty short">−' + siFmtQty(s.remaining) + '</div>';
       html += '</div>';
+    });
+    html += '</div>';
+  }
+
+  // --- v2.46.341: внутренние блоки сплит-систем — на склад, заказ их не ждёт ---
+  const toStock = recon.to_stock || [];
+  if (toStock.length) {
+    html += '<div class="si-recon-group info"><div class="si-recon-group-title"><i class="ti ti-building-warehouse"></i>На склад внутренних блоков · ' + toStock.length + '</div>';
+    toStock.forEach(m => {
+      html += '<div class="si-recon-row"><div class="si-recon-row-main"><div class="si-recon-name">' + escapeHtml(m.name || m.name_raw || '—') + '</div>' +
+        '<div class="si-recon-meta">свободный остаток, к заказу не привязан</div></div><div class="si-recon-qty">' + siFmtQty(m.qty) + '</div></div>';
     });
     html += '</div>';
   }
@@ -15254,7 +15266,14 @@ function renderSiItemRow(it) {
                   escapeHtml(it.name_raw || '—') +
               '</div>';
   }
-  const hint = renderSiMatchHint(it);
+  // v2.46.341: блок сплит-системы БИС — куда пойдёт строка
+  if (it.bis_role && !it.is_refused) {
+    html += '<div><span class="si-bis-badge ' + (it.bis_role === 'odu' ? 'odu' : 'idu') + '" title="' + (it.bis_role === 'odu' ? 'Наружный блок: закрывает заказ' : 'Внутренний блок: свободный остаток') + '">' +
+      escapeHtml(it.target_label || '') + '</span></div>';
+  }
+  const hint = it.bis_role === 'idu' && !it.is_refused && !it.matched_component_id
+    ? '<span style="color:var(--text-faint);">новая карточка в разделе: Внутренние блоки (IDU)</span>'
+    : renderSiMatchHint(it);
   if (hint) html += '<div class="si-item-hint">' + hint + '</div>';
   html += '</div>';
   // qty — кликабельный для редактирования
