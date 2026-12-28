@@ -2818,64 +2818,71 @@ setTimeout(function () {
         </button>
       </div>
 
-      <!-- ЗАКАЗЫ -->
+      <!-- ЗАКАЗЫ (v2.46.347 компактный редизайн) -->
       <div class="screen" data-screen="supply-orders" data-section="supply">
-        <div class="content-inner" style="max-width: 100%;">
-          <div class="page-header">
-            <div class="page-header-title">
-              <i class="ti ti-file-invoice"></i>
-              <h1>Заказы поставщикам</h1>
-              <span class="page-counter" id="sup-ord-counter">0</span>
+        <div class="content-inner so-page" style="max-width: 100%;">
+          <div class="so-head">
+            <div class="so-head-left">
+              <div class="so-crumb">Снабжение</div>
+              <h1>Заказы</h1>
             </div>
-            <div style="display:flex;gap:8px;flex-wrap:wrap;">
-              <button class="btn btn-secondary" id="sup-ord-upload-invoice-btn" onclick="openUploadInvoiceToPay()">
-                <i class="ti ti-cloud-upload"></i> Загрузить счёт
-              </button>
-              <button class="btn btn-primary" id="sup-ord-new-btn" onclick="openNewSupplyOrder()">
+            <div class="so-head-right">
+              <div class="so-total" id="sup-ord-summary-pill">
+                <b id="sup-ord-summary-main">0 в работе</b>
+                <span id="sup-ord-summary-sub"></span>
+                <span id="sup-ord-counter" style="display:none;">0</span>
+              </div>
+              <button class="so-btn primary" id="sup-ord-new-btn" onclick="openNewSupplyOrder()">
                 <i class="ti ti-plus"></i> Новый заказ
               </button>
             </div>
           </div>
-          <div class="desktop-layout">
-            <div class="filter-row">
-              <div class="filter-tabs sup-ord-tabs">
-                <button class="filter-tab active" data-sup-ord="open"              onclick="setSupplyOrdFilter('open')"><i class="ti ti-folder-open"></i> В работе</button>
-                <button class="filter-tab"        data-sup-ord="draft"             onclick="setSupplyOrdFilter('draft')"><i class="ti ti-pencil"></i> Черновики</button>
-                <button class="filter-tab"        data-sup-ord="invoice_requested" onclick="setSupplyOrdFilter('invoice_requested')"><i class="ti ti-clock"></i> Запрошен счёт</button>
-                <button class="filter-tab"        data-sup-ord="invoice_received"  onclick="setSupplyOrdFilter('invoice_received')"><i class="ti ti-file-invoice"></i> Счёт получен</button>
-                <button class="filter-tab"        data-sup-ord="to_pay"            onclick="setSupplyOrdFilter('to_pay')"><i class="ti ti-wallet"></i> К оплате</button>
-                <button class="filter-tab"        data-sup-ord="paid"              onclick="setSupplyOrdFilter('paid')"><i class="ti ti-cash"></i> Оплачены</button>
-                <button class="filter-tab"        data-sup-ord="shipping"          onclick="setSupplyOrdFilter('shipping')"><i class="ti ti-truck-delivery"></i> Едет</button>
-                <button class="filter-tab"        data-sup-ord="partial"           onclick="setSupplyOrdFilter('partial')"><i class="ti ti-progress"></i> Частично</button>
-                <button class="filter-tab"        data-sup-ord="received"          onclick="setSupplyOrdFilter('received')"><i class="ti ti-package-import"></i> Получены</button>
-                <button class="filter-tab"        data-sup-ord="closed"            onclick="setSupplyOrdFilter('closed')"><i class="ti ti-circle-check"></i> Закрыты</button>
-                <button class="filter-tab"        data-sup-ord="cancelled"         onclick="setSupplyOrdFilter('cancelled')"><i class="ti ti-ban"></i> Отменены</button>
-                <button class="filter-tab"        data-sup-ord="all"               onclick="setSupplyOrdFilter('all')"><i class="ti ti-list"></i> Все</button>
-              </div>
+
+          <div class="so-tabs sup-ord-tabs" role="tablist" aria-label="Стадии заказов">
+            <button type="button" class="so-tab active" data-sup-ord="open" onclick="setSupplyOrdFilter('open')">Все</button>
+            <button type="button" class="so-tab" data-sup-ord="draft" onclick="setSupplyOrdFilter('draft')">Черновики</button>
+            <button type="button" class="so-tab" data-sup-ord="invoice_requested" onclick="setSupplyOrdFilter('invoice_requested')">Ждём счёт</button>
+            <button type="button" class="so-tab" data-sup-ord="approval_group" onclick="setSupplyOrdFilter('approval_group')">На согласовании</button>
+            <button type="button" class="so-tab" data-sup-ord="paid_group" onclick="setSupplyOrdFilter('paid_group')">Оплачено</button>
+            <button type="button" class="so-tab" data-sup-ord="partial" onclick="setSupplyOrdFilter('partial')">Пришло частично</button>
+            <button type="button" class="so-tab done" data-sup-ord="done_group" onclick="setSupplyOrdFilter('done_group')">Завершённые</button>
+          </div>
+
+          <div class="so-tools">
+            <div class="so-search">
+              <i class="ti ti-search"></i>
+              <input type="search" id="sup-ord-search" autocomplete="off"
+                placeholder="Поставщик, ORD, счёт, деталь..."
+                oninput="onSupplyOrdSearch(this.value)">
+            </div>
+            <div class="so-chips" id="sup-ord-dest-chips">
+              <button type="button" class="so-chip on" data-so-dest="all" onclick="setSupplyOrdDest('all')">Все</button>
+            </div>
+            <div class="so-tools-r">
+              <label class="so-period-wrap" title="Период заказов">
+                <i class="ti ti-calendar-event"></i>
+                <select id="sup-ord-period" class="so-period-sel" onchange="onSupplyOrdPeriod(this.value)" aria-label="Период">
+                  <option value="all">За всё время</option>
+                  <option value="7d">За 7 дней</option>
+                  <option value="30d">За 30 дней</option>
+                  <option value="month">Этот месяц</option>
+                  <option value="date">Выбрать дату…</option>
+                </select>
+              </label>
+              <span id="sup-ord-date-wrap" class="so-date-wrap" style="display:none;">
+                <span id="sup-ord-datelabel" style="display:none;">Дата создания</span>
+                <input type="date" id="sup-ord-date" onchange="onSupplyOrdDate(this.value)">
+                <button type="button" id="sup-ord-date-clear" onclick="clearSupplyOrdDate()" style="display:none;" title="Сбросить дату"><i class="ti ti-x"></i></button>
+              </span>
+              <label class="so-selind" id="sup-ord-sel-ind" title="Выбрать все показанные заказы">
+                <input type="checkbox" id="sup-ord-sel-ind-cb" onchange="toggleAllSupplyOrders(this.checked)">
+                <span id="sup-ord-sel-text">0 отмечено</span>
+              </label>
             </div>
           </div>
-          <!-- v2.45.x: поиск по заказам — поставщик/ИНН/№/номенклатура/примечание -->
-          <div style="margin:8px 0 4px;position:relative;max-width:560px;">
-            <i class="ti ti-search" style="position:absolute;left:11px;top:50%;transform:translateY(-50%);color:var(--text-light);pointer-events:none;"></i>
-            <input type="search" id="sup-ord-search" autocomplete="off"
-              placeholder="Поиск: поставщик, ИНН, № заказа/счёта, номенклатура, примечание…"
-              oninput="onSupplyOrdSearch(this.value)"
-              style="width:100%;box-sizing:border-box;padding:9px 12px 9px 34px;border:1px solid var(--border);border-radius:10px;font-size:14px;background:var(--bg);">
-          </div>
-          <!-- Фильтр по одному дню. Колонка даты — по вкладке: Оплачены→оплата,
-               Получены→поставка, иначе→создание (подпись меняется в setSupplyOrdFilter). -->
-          <div style="margin:0 0 4px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-            <label for="sup-ord-date" style="display:flex;align-items:center;gap:6px;font-size:13px;color:var(--text-light);cursor:pointer;">
-              <i class="ti ti-calendar-event"></i><span id="sup-ord-datelabel">Дата создания</span>
-            </label>
-            <input type="date" id="sup-ord-date" onchange="onSupplyOrdDate(this.value)"
-              style="padding:7px 10px;border:1px solid var(--border);border-radius:10px;font-size:14px;background:var(--bg);color:var(--text);">
-            <button id="sup-ord-date-clear" onclick="clearSupplyOrdDate()"
-              style="display:none;padding:6px 11px;border:1px solid var(--border);border-radius:10px;background:var(--bg);cursor:pointer;font-size:13px;color:var(--text-light);"><i class="ti ti-x"></i> сброс</button>
-          </div>
-          <!-- v2.45.615: пояснение к текущему статусу-разделу заказов -->
-          <div class="sup-ord-desc" id="sup-ord-desc"></div>
-          <div id="sup-ord-list" class="sup-list">
+
+          <div class="sup-ord-desc" id="sup-ord-desc" style="display:none;"></div>
+          <div id="sup-ord-list" class="so-list-wrap">
             <div class="loading-block">Загружаем заказы…</div>
           </div>
         </div>
