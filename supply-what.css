@@ -688,7 +688,7 @@ button.wsp-badge.orange.count:disabled{background:#fff;border-color:var(--wtb-bo
 .bis-list{max-height:360px;overflow:auto;border:1px solid var(--wtb-border);border-radius:10px}
 .wsp-root .bis-table{width:100%;border-collapse:collapse;table-layout:fixed}
 .wsp-root .bis-table th{position:sticky;top:0;z-index:1;padding:9px 12px}
-.wsp-root .bis-table th:nth-child(1){width:auto}.wsp-root .bis-table th:nth-child(2){width:124px}.wsp-root .bis-table th:nth-child(3){width:92px}.wsp-root .bis-table th:nth-child(4){width:118px}.wsp-root .bis-table th:nth-child(5){width:112px}.wsp-root .bis-table th:nth-child(6){width:122px}
+.wsp-root .bis-table th:nth-child(1){width:118px}.wsp-root .bis-table th:nth-child(2){width:auto}.wsp-root .bis-table th:nth-child(3){width:124px}.wsp-root .bis-table th:nth-child(4){width:92px}.wsp-root .bis-table th:nth-child(5){width:118px}.wsp-root .bis-table th:nth-child(6){width:112px}.wsp-root .bis-table th:nth-child(7){width:122px}
 .wsp-root .bis-table td{padding:9px 12px;background:#fff}
 .wsp-root .bis-table tr.on td{background:#eef5ff}
 .bis-table td:nth-child(3),.bis-table td:nth-child(5){white-space:nowrap}
@@ -844,3 +844,16 @@ button.wsp-badge.orange.count:disabled{background:#fff;border-color:var(--wtb-bo
   .wtb-flex-name{grid-column:2}
   .wtb-flex-field{grid-row:auto;grid-column:2 !important}
 }
+
+/* v2.46.345: пикер БИС — только On/Off, марки и бейджи загруженных прайсов */
+.bis-brand-badges{display:inline-flex;flex-wrap:wrap;gap:6px;align-items:center}
+.bis-brand-badge{display:inline-flex;align-items:center;padding:4px 10px;border-radius:999px;border:1px solid #c7d7f5;background:#eef4ff;color:#1e3a8a;font-size:12px;font-weight:600;white-space:nowrap;font-variant-numeric:tabular-nums}
+.bis-brands{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.bis-brands button{border:1px solid var(--wtb-border);background:#fff;color:var(--wtb-text);font:inherit;font-size:12.5px;font-weight:600;padding:6px 12px;border-radius:999px;cursor:pointer}
+.bis-brands button.on{border-color:var(--wtb-brand);background:var(--wtb-brand);color:#fff}
+.bis-brands button:disabled{opacity:.45;cursor:default}
+.wsp-root .bis-brands small{display:inline;margin:0 0 0 3px;color:inherit;font-weight:500;opacity:.7}
+.bis-only-onoff{margin-left:auto;align-self:center;padding:3px 9px;border-radius:999px;background:#f1f5f9;color:var(--wtb-mid);font-size:11.5px;font-weight:600}
+.bis-brand-tag{display:inline-block;padding:2px 8px;border-radius:6px;background:#f1f5f9;color:#334155;font-size:11px;font-weight:700;letter-spacing:.02em;white-space:nowrap}
+.wsp-root .bis-table th.bis-brand-col,.wsp-root .bis-table td.bis-brand-col{width:118px}
+.bis-table td small{display:block}
