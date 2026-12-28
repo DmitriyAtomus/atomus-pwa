@@ -27984,3 +27984,7 @@ button.sc-chip, .sc-chip[onclick] { cursor: pointer; }
   .so-search { width: 100%; }
   .so-tools-r { margin-left: 0; width: 100%; justify-content: space-between; }
 }
+
+/* ===== v2.46.348: прайс БИС On/Off в превью заявки ===== */
+.op-bis-note { font-size: 12px; color: var(--text-light); margin: 4px 0 8px; }
+.op-bis-modal .bis-table td small { display: block; color: var(--text-light); font-size: 11px; }

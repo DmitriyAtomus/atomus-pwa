@@ -826,6 +826,9 @@
   }
   function bisLabel(list, key) { return (list.filter(function (x) { return x[0] === key; })[0] || ['', ''])[1]; }
   function bisFullName(m) {
+    // v2.46.348: «Наружный блок N» — заказывается наружный блок: код ODU и его НС
+    if (m.odu_code) return m.nc_odu && m.odu_code.indexOf(m.nc_odu) < 0 ? m.odu_code + ' (' + m.nc_odu + ')' : m.odu_code;
+    if (m.nc_odu) return m.supplier_item_name + (m.supplier_item_name.indexOf(m.nc_odu) < 0 ? ' (' + m.nc_odu + ')' : '');
     var name = m.supplier_item_name;
     if (!/^(сплит|наружн|внутренн|кондиц)/i.test(name)) name = 'Сплит-система ' + name;
     return m.nc_kit && name.indexOf(m.nc_kit) < 0 ? name + ' (' + m.nc_kit + ')' : name;
@@ -1626,7 +1629,7 @@
       var model = bisPick(p.row);
       var parts = p.row.bundle ? p.sources.map(function (s) { return { name: s.line.name, qty: s.buy, unit: s.unit }; }) : null;
       var total = p.sources.reduce(function (n, s) { return n + s.buy; }, 0);
-      var text = (i + 1) + '. ' + (model ? bisFullName(model) + ' — ' + fmt(total) + ' компл.' : p.row.name + (p.row.sku ? ', арт. ' + p.row.sku : '') + (parts ? ':' : ' — ' + fmt(total) + ' ' + p.row.unit));
+      var text = (i + 1) + '. ' + (model ? bisFullName(model) + ' — ' + fmt(total) + ' шт.' : p.row.name + (p.row.sku ? ', арт. ' + p.row.sku : '') + (parts ? ':' : ' — ' + fmt(total) + ' ' + p.row.unit));
       if (parts) {
         var merged = {};
         parts.forEach(function (x) { var k = x.name + '|' + x.unit; (merged[k] = merged[k] || { name: x.name, unit: x.unit, qty: 0 }).qty += x.qty; });
