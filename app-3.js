@@ -12007,12 +12007,207 @@ async function _opFillAliasDatalist(supplierId) {
   } catch (e) { /* подсказки опциональны */ }
 }
 
+// ============ v2.46.348: каталог БИС On/Off в превью заявки для строк «Наружный блок N» ============
+// Та же подборка, что в «Что закупить» (GET /api/supply/bis-price): только классические и полупром On/Off,
+// автофильтр мощности по «Наружный блок N», марки и тип блока, от самой дешёвой.
+// Выбор сохраняется только в эту строку заказа (PATCH bis_price_item_id), общее соответствие не меняется.
+
+function _opOutdoorBtu(name) {
+  const m = /^\s*(?:общий\s+)?наружный\s+блок\s*(?:№\s*|нб\s*-?\s*)?(7|9|12|18|24|30|36|48|60)(?!\d|[.,]\d)/i.exec(String(name || ''));
+  return m ? Number(m[1]) : null;
+}
+
+function _opIsBisSupplier(draft) {
+  if (!draft) return false;
+  const name = String(draft.supplier_name || '');
+  const email = String(draft.supplier_email || '');
+  // «БИС Вентиляция» — другой поставщик со своим каталогом
+  if (/вентиляц/i.test(name)) return false;
+  return Number(draft.supplier_id) === 33 || /бис\s*кондиционер/i.test(name) || /breez\.ru/i.test(email);
+}
+
+function _opBisOutdoorItem(orderItemId) {
+  if (!_opCurrentDraft || !_opIsBisSupplier(_opCurrentDraft)) return null;
+  const it = (_opCurrentDraft.items || []).find(x => Number(x.id) === Number(orderItemId));
+  return it && _opOutdoorBtu(it.item_name) ? it : null;
+}
+
+const _OP_BIS_FORMS = [['wall', 'Настенная'], ['floor_ceil', 'Нап.-потолочная'], ['cassette', 'Кассетная'], ['column', 'Колонная'], ['duct', 'Канальная']];
+const _OP_BIS_CATS = [['', 'Все On/Off'], ['classic_onoff', 'Классические'], ['semiprom_onoff', 'Полупром']];
+const _OP_BIS_BRAND_LABELS = { 'XIGMA': 'Xigma', 'MITSUDAI': 'Mitsudai', 'ROYAL CLIMA': 'Royal Clima' };
+
+function _opBisBrandLabel(brand) {
+  const b = String(brand || '');
+  return _OP_BIS_BRAND_LABELS[b.toUpperCase()] || b.charAt(0).toUpperCase() + b.slice(1).toLowerCase();
+}
+
+function _opBisModelName(m) {
+  return String(m.model || '').toLowerCase().indexOf(String(m.brand || '').toLowerCase()) === 0 ? m.model : (m.brand + ' ' + m.model);
+}
+
+function _opBisOduLabel(m) {
+  const code = String(m.odu_code || '').trim() || _opBisModelName(m);
+  const ns = String(m.nc_odu || '').trim();
+  return ns && code.indexOf(ns) < 0 ? code + ' (' + ns + ')' : code;
+}
+
+async function openOpBisPicker(orderItemId) {
+  const it = _opBisOutdoorItem(orderItemId);
+  if (!it) return openOpAliasPickerLegacy(orderItemId);
+  state._opAliasPickerItemId = orderItemId;
+  state._opBis = { itemId: orderItemId, btu: _opOutdoorBtu(it.item_name), brand: '', form: '', cat: '', q: '', data: null, error: '', seq: 0 };
+  let m = document.getElementById('op-alias-picker-modal');
+  if (m) m.remove();
+  m = document.createElement('div');
+  m.id = 'op-alias-picker-modal';
+  m.className = 'modal-overlay visible';
+  m.style.zIndex = '10001';
+  m.onclick = (e) => { if (e.target === m) m.remove(); };
+  m.innerHTML =
+    '<div class="modal op-bis-modal" onclick="event.stopPropagation()" style="display:flex;flex-direction:column;max-width:1040px;width:96vw;max-height:90vh;">' +
+      '<div class="modal-header">' +
+        '<h3><i class="ti ti-list-search"></i> Прайс БИС: ' + escapeHtml(it.item_name || '') + '</h3>' +
+        '<button class="modal-close" onclick="document.getElementById(\'op-alias-picker-modal\').remove()"><i class="ti ti-x"></i></button>' +
+      '</div>' +
+      '<div class="modal-body" style="overflow:auto;padding:12px 16px;">' +
+        '<div class="bis-panel op-bis-panel" data-op-bis-panel="' + Number(orderItemId) + '">' +
+          '<div class="bis-head"><b>Подборка из прайса БИС для «' + escapeHtml(it.item_name || '') + '» (авто-фильтр: ' + state._opBis.btu + ' BTU · On/Off всех марок, сначала дешевле)</b>' +
+          '<input type="search" class="wtb-search" aria-label="Поиск по прайсу БИС" placeholder="Поиск: Xigma, Mitsudai, Royal, НС-код..." data-op-bis-q oninput="_opBisSearch(this.value)"></div>' +
+          '<div class="op-bis-note">В заявку, письмо и DOCX уйдёт код наружного блока (ODU), его НС и «шт.»</div>' +
+          '<div data-op-bis-results><div class="bis-empty">Загружаем прайс…</div></div>' +
+        '</div>' +
+      '</div>' +
+    '</div>';
+  document.body.appendChild(m);
+  await _opBisLoad();
+}
+
+let _opBisSearchTimer = null;
+function _opBisSearch(value) {
+  if (!state._opBis) return;
+  state._opBis.q = String(value || '');
+  clearTimeout(_opBisSearchTimer);
+  _opBisSearchTimer = setTimeout(() => _opBisLoad(), 250);
+}
+
+function _opBisSet(key, value) {
+  if (!state._opBis) return;
+  state._opBis[key] = value;
+  if (key === 'cat') { _opBisDraw(); return; }
+  _opBisDraw();
+  _opBisLoad();
+}
+
+async function _opBisLoad() {
+  const b = state._opBis;
+  if (!b || !_opCurrentDraft) return;
+  const seq = ++b.seq;
+  const url = '/api/supply/bis-price?' + new URLSearchParams({
+    supplier_id: Number(_opCurrentDraft.supplier_id) || 33, btu: b.btu, brand: b.brand || '', unit_form: b.form || '', q: b.q.trim(),
+  });
+  let data = null, error = '';
+  try { data = await apiGet(url); } catch (e) { error = 'Прайс не открылся: ' + ((e && e.message) || 'нет связи') + '.'; }
+  if (!state._opBis || seq !== state._opBis.seq) return;
+  b.data = data; b.error = error;
+  _opBisDraw();
+}
+
+function _opBisDraw() {
+  const b = state._opBis;
+  const box = document.querySelector('#op-alias-picker-modal [data-op-bis-results]');
+  if (!b || !box) return;
+  if (b.error) { box.innerHTML = '<div class="bis-empty bad">' + escapeHtml(b.error) + ' <button type="button" class="wtb-link" onclick="_opBisLoad()">Повторить</button></div>'; return; }
+  const d = b.data;
+  if (!d) { box.innerHTML = '<div class="bis-empty">Загружаем прайс…</div>'; return; }
+  if (!d.price_total) { box.innerHTML = '<div class="bis-empty">Прайс БИС ещё не загружен. Загрузите прайс (.xlsx) в «Снабжение → Что закупить».</div>'; return; }
+  const all = (d.items || []).filter(m => /onoff$/.test(String(m.category || '')));   // инверторные не показываем
+  const counts = d.brand_counts || {};
+  const brands = (d.brands || []).map(x => x.brand);
+  Object.keys(counts).forEach(x => { if (brands.indexOf(x) < 0) brands.push(x); });
+  const total = Object.keys(counts).reduce((n, k) => n + counts[k], 0);
+  const brandBtn = (key, label, n) => {
+    const on = (b.brand || '') === key;
+    return '<button type="button" class="' + (on ? 'on' : '') + '" data-op-bis-brand="' + escapeHtml(key) + '" aria-pressed="' + on + '"' + (n || on ? '' : ' disabled') +
+      ' onclick="_opBisSet(\'brand\', this.getAttribute(\'data-op-bis-brand\'))">' + escapeHtml(label) + ' <small>' + n + '</small></button>';
+  };
+  let html = '<div class="bis-filters">';
+  if (brands.length >= 2 || b.brand) {
+    html += '<div class="bis-brands" role="group" aria-label="Марка">' + brandBtn('', 'Все', total) +
+      brands.map(x => brandBtn(x, _opBisBrandLabel(x), counts[x] || 0)).join('') + '</div>';
+  }
+  html += '<div class="bis-chips op-bis-cats" role="group" aria-label="Тип системы">' + _OP_BIS_CATS.map(([k, label]) => {
+    const n = k ? all.filter(m => m.category === k).length : all.length;
+    return '<button type="button" class="' + (b.cat === k ? 'on' : '') + '" aria-pressed="' + (b.cat === k) + '"' + (n ? '' : ' disabled') +
+      ' onclick="_opBisSet(\'cat\', \'' + k + '\')">' + label + ' <small>' + n + '</small></button>';
+  }).join('') + '</div>';
+  html += '<div class="bis-chips" role="group" aria-label="Тип внутреннего блока">' + _OP_BIS_FORMS.map(([k, label]) => {
+    const n = (d.unit_forms || {})[k] || 0;
+    return '<button type="button" class="' + (b.form === k ? 'on' : '') + '" aria-pressed="' + (b.form === k) + '"' + (n ? '' : ' disabled') +
+      ' onclick="_opBisSet(\'form\', \'' + (b.form === k ? '' : k) + '\')">' + label + '</button>';
+  }).join('') + '</div><span class="bis-only-onoff">Только On/Off</span></div>';
+  const list = all.filter(m => !b.cat || m.category === b.cat).slice().sort((x, y) =>
+    (x.price == null) - (y.price == null) || (x.price || 0) - (y.price || 0) || String(x.brand).localeCompare(String(y.brand)) || String(x.model).localeCompare(String(y.model)));
+  if (!list.length) { box.innerHTML = html + '<div class="bis-empty">Подходящих моделей нет. Измените поиск, марку или тип.</div>'; return; }
+  const chosenId = Number(((_opCurrentDraft.items || []).find(x => Number(x.id) === Number(b.itemId)) || {}).bis_price_item_id) || null;
+  const rub = n => Number(n).toLocaleString('ru-RU', { maximumFractionDigits: 2 }).replace(/ /g, '\u00a0') + '\u00a0₽';
+  html += '<div class="bis-list"><table class="bis-table"><thead><tr><th class="bis-brand-col">Марка</th><th>Наружный блок (ODU) и его НС</th><th>Модель сплит-системы</th><th>Тип блока</th><th>Мощность</th><th class="r">Цена компл.</th><th class="r">Выбор</th></tr></thead><tbody>' +
+    list.map(m => {
+      const on = chosenId === Number(m.id);
+      const form = (_OP_BIS_FORMS.find(f => f[0] === m.unit_form) || ['', ''])[1];
+      return '<tr class="' + (on ? 'on' : '') + '" data-op-bis-row="' + Number(m.id) + '" data-category="' + escapeHtml(m.category || '') + '">' +
+        '<td class="bis-brand-col" data-label="Марка"><span class="bis-brand-tag">' + escapeHtml(m.brand) + '</span></td>' +
+        '<td data-label="Наружный блок"><b>' + escapeHtml(m.odu_code || '—') + '</b><small>' + escapeHtml(m.nc_odu ? 'НС ODU: ' + m.nc_odu : 'НС наружного блока не указан') + '</small></td>' +
+        '<td data-label="Сплит-система">' + escapeHtml(_opBisModelName(m)) + '</td>' +
+        '<td data-label="Тип блока">' + escapeHtml(form) + (m.category === 'semiprom_onoff' ? '<small>полупром On/Off</small>' : '<small>On/Off</small>') + '</td>' +
+        '<td data-label="Мощность">' + (m.power_kw ? Number(m.power_kw).toLocaleString('ru-RU', { minimumFractionDigits: 2 }) + '&nbsp;кВт' : '—') + '</td>' +
+        '<td class="r" data-label="Цена компл."><b>' + (m.price != null ? rub(m.price) : '—') + '</b></td>' +
+        '<td class="r"><button type="button" class="btn btn-small ' + (on ? 'btn-primary' : 'btn-secondary') + '" data-op-bis-choose="' + Number(m.id) + '" aria-pressed="' + on + '" onclick="_opBisChoose(' + Number(m.id) + ')">' + (on ? '✓ Выбрано' : 'Выбрать') + '</button></td></tr>';
+    }).join('') + '</tbody></table></div>';
+  box.innerHTML = html + '<div class="bis-meta">Показано: ' + list.length + ' · ' + b.btu + ' BTU · On/Off в прайсе ' + d.price_total + '</div>';
+}
+
+async function _opBisChoose(priceItemId) {
+  const b = state._opBis;
+  if (!b || !_opCurrentDraft) return;
+  const m = ((b.data || {}).items || []).find(x => Number(x.id) === Number(priceItemId));
+  const itemId = b.itemId;
+  try {
+    const r = await fetch(API_BASE + '/api/supply-orders/items/' + itemId, {
+      method: 'PATCH',
+      headers: { 'Authorization': 'Bearer ' + (localStorage.getItem(TOKEN_KEY) || ''), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ bis_price_item_id: Number(priceItemId) }),
+    });
+    if (!r.ok) {
+      const j = await r.json().catch(() => ({}));
+      showToast(j.message || 'Не удалось сохранить модель', 'error');
+      return;
+    }
+  } catch (e) {
+    showToast('Сеть: ' + (e.message || e), 'error');
+    return;
+  }
+  const modal = document.getElementById('op-alias-picker-modal');
+  if (modal) modal.remove();
+  state._opBis = null;
+  await _opReloadDraft();
+  const wrap = document.getElementById('op-items-wrap');
+  if (wrap) wrap.innerHTML = _opBuildItemsHTML((_opCurrentDraft && _opCurrentDraft.items) || []);
+  showToast('Наружный блок: ' + (m ? _opBisOduLabel(m) : 'модель выбрана') + ' — только в этой заявке', 'success');
+}
+
+
 // ============ v2.45.240: выбор из каталога поставщика (кнопка 📋 в заявке) ============
 
 state._opAliasPickerItemId = null;
 state._opAliasPickerItems = [];
 
 async function openOpAliasPicker(orderItemId) {
+  // v2.46.348: для «Наружный блок N» у поставщика БИС — подборка On/Off из прайса БИС
+  if (_opBisOutdoorItem(orderItemId)) return openOpBisPicker(orderItemId);
+  return openOpAliasPickerLegacy(orderItemId);
+}
+
+async function openOpAliasPickerLegacy(orderItemId) {
   if (!_opCurrentDraft || !_opCurrentDraft.supplier_id) {
     showToast('Не определён поставщик заявки', 'error');
     return;
@@ -12355,7 +12550,7 @@ function _opBuildItemsHTML(items) {
   if (!items || !items.length) return '<div style="color:var(--text-light);font-size:13px;padding:8px 4px;">(позиций нет)</div>';
   let html = '<div style="display:flex;flex-direction:column;gap:6px;border:1px solid var(--border);border-radius:8px;padding:8px;">';
   items.forEach((it, idx) => {
-    const unit = it.bis_title ? 'компл.' : (it.item_unit || 'шт.');
+    const unit = it.bis_title ? (it.bis_unit || 'компл.') : (it.item_unit || 'шт.');   // v2.46.348: «шт.» для наружного блока
     html += '<div style="display:grid;grid-template-columns:24px 1fr 130px 30px;gap:8px;align-items:center;font-size:13px;">' +
       '<span style="color:var(--text-light);text-align:right;">' + (idx + 1) + '.</span>' +
       '<div style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="' + escapeHtml(it.item_name || '') + '">' +
@@ -12378,17 +12573,18 @@ function _opBuildItemsHTML(items) {
     '</div>' +
     // v2.46.341: модель сплит-системы выбрана для этой строки заказа — общее соответствие
     // «позиция → название у поставщика» ею не перезаписываем.
-    (it.bis_title ? '<div class="op-bis-line">' + escapeHtml(it.item_name || '') +
+    (it.bis_title && !_opBisOutdoorItem(it.id) ? '<div class="op-bis-line">' + escapeHtml(it.item_name || '') +
       [['ODU', it.nc_odu], ['IDU', it.nc_idu]].filter(x => x[1]).map(x => ' · ' + x[0] + ': ' + escapeHtml(x[1])).join('') + '</div>' :
     // v2.45.238: «у поставщика» — название из его прайса, оно уйдёт в письмо и DOCX.
-    // Запоминается на пару (позиция, поставщик) — в следующей заявке подставится само.
+    // v2.46.348: сохраняется только в эту строку заказа — в следующие заявки не переносится.
     // v2.45.240: кнопка 📋 — выбрать из каталога (загруженных прайсов поставщика).
     '<div style="display:grid;grid-template-columns:24px 1fr 30px;gap:8px;align-items:center;margin-top:-2px;">' +
       '<span></span>' +
       '<div style="display:flex;gap:6px;align-items:center;">' +
         '<input type="text" data-op-alias-id="' + it.id + '" list="op-alias-dl" ' +
-          'value="' + escapeHtml(it.supplier_item_name || '') + '" ' +
-          'placeholder="У поставщика: выбери из каталога → или впиши вручную" ' +
+          'value="' + escapeHtml((_opBisOutdoorItem(it.id) && it.bis_title) || it.supplier_item_name || '') + '" ' +
+          'data-op-alias-orig="' + escapeHtml((_opBisOutdoorItem(it.id) && it.bis_title) || it.supplier_item_name || '') + '" ' +
+          'placeholder="' + (_opBisOutdoorItem(it.id) ? 'Наружный блок: выбери из прайса БИС → или впиши код ODU и НС' : 'У поставщика: выбери из каталога → или впиши вручную') + '" ' +
           'style="flex:1;padding:3px 6px;border:1px dashed var(--border);border-radius:6px;font-size:12px;color:var(--brand);" ' +
           'oninput="_opScheduleItemAlias(' + it.id + ', this)" ' +
           'onblur="_opFlushItemAlias(' + it.id + ', this)">' +
@@ -12424,6 +12620,10 @@ function _opFlushItemAlias(itemId, inputEl) {
 
 async function _opUpdateItemAlias(itemId, value) {
   if (!_opCurrentDraft) return;
+  // v2.46.348: поле не менялось (например, blur без правки) — не сохраняем, чтобы не снять выбранную модель БИС
+  const aliasInput = document.querySelector('[data-op-alias-id="' + itemId + '"]');
+  if (aliasInput && aliasInput.dataset && aliasInput.dataset.opAliasOrig !== undefined &&
+      String(value || '').trim() === String(aliasInput.dataset.opAliasOrig || '').trim()) return;
   try {
     const r = await fetch(API_BASE + '/api/supply-orders/items/' + itemId, {
       method: 'PATCH',
@@ -19312,6 +19512,7 @@ const HELP_FAQ = [
 // ВАЖНО: ПРИ КАЖДОМ РЕЛИЗЕ Atom CRM добавлять новую запись сюда — первой в массиве!
 const HELP_CHANGELOG = [
   {version:'v2.46.349',date:'28.12.2026',title:'Снабжение: автосопоставление цен счёта (с НДС) и ручное сопоставление без дублей',features:['После распознавания и привязки входящего счёта CRM автоматически сопоставляет однозначные строки счёта с существующими строками заказа и записывает цены С НДС (если в счёте цены без НДС — пересчитывает с учётом НДС; повторно НДС не накручивается).','Учитываются артикулы, НС-коды, алиасы поставщика, кириллица/латиница и комплекты БИС (IDU+ODU); при другом количестве или упаковке строка не угадывается вслепую, а отправляется на проверку.','Подтверждение строк счёта больше не плодит дубли — существующие строки заказа обновляются, а новые (например, доставка) добавляются только по явному выбору в панели ручного сопоставления.']},
+  {version:'v2.46.348',date:'28.12.2026',title:'Снабжение: каталог БИС On/Off в превью заявки',features:['В превью заявки поставщику БИС для строк «Наружный блок N» кнопка каталога открывает ту же подборку On/Off из прайса БИС, что и в «Что закупить»: автофильтр мощности, марки, классические / полупром, сначала дешевле.', 'В строку, письмо и DOCX заявки уходят код наружного блока (ODU), его НС и «шт.» вместо комплекта «Сплит-система …» в «компл.».', 'Выбор из каталога в превью сохраняется только в эту строку заказа и не перезаписывает общее название карточки; старое ошибочное название (например внутренний блок) больше не подставляется в «Наружный блок N» у БИС.']},
   {version:'v2.46.347',date:'28.12.2026',title:'Снабжение: компактный редизайн УТМ и экрана «Заказы»',features:['Блок «УТМ · корпуса целыми комплектами» переведён на компактную 2-строчную сетку без горизонтального обрезания на 1280px: название + код/сталь/склад, верхняя панель сводного заказа одной стали, раскрываемый состав с переключателем «Целый комплект / Только недостающее».','Экран «Снабжение → Заказы» обновлён: единая компактная шапка со сводкой суммы, вкладки стадий с живыми счётчиками, быстрые чипы договоров и Склада, фильтр периода и таблица с контекстными кнопками действий по стадии.']},
   {version:'v2.46.346',date:'28.12.2026',title:'УТМ: автоматический заказ корпусов целыми комплектами и авторезерв по УПД',features:['В «Что закупить → По поставщикам» (карточка УТМ) и в разделе «Ещё → УТМ · корпуса» гибочные детали сгруппированы в целые комплекты корпусов по связке (корпус + марка стали + договор/Склад) с раскрываемым составом и переключением режима «целый комплект / только недостающие».','Кнопка «Оформить» / «Сформировать заказ в УТМ» открывает штатную форму «Изготовление корпусов» с предзаполненными комплектами, маркой стали, поставщиком УТМ и назначением; поддерживается сводный заказ из нескольких комплектов (в т.ч. разных сталей и договоров) со штатной нумерацией З-NNN и архивом DXF/PDF/Ведомость.','При проведении УПД по заказу УТМ детали договорных комплектов автоматически встают в резерв под договор и закрывают потребность в «Что закупить», а складские комплекты («Склад») оприходуются на свободный остаток.']},
   {version:'v2.46.345',date:'28.12.2026',title:'БИС: в пикере только On/Off, прайсы нескольких марок',features:['В окне «Выбрать из прайса» в карточке БИС остались только классические и полупромышленные On/Off — инверторные модели больше не показываются, вкладок типа системы нет.','Исправлено определение On/Off у XIGMA: подпись «ИНВЕРТОРНЫЕ СЕРИИ» в шапке листа помечала инвертором все модели. Теперь инвертор определяется по префиксу: XGI-, MDI-, RCI- — инвертор, XG-, MD-, RC- — On/Off. Прайс MITSUDAI 2026 теперь читается (в нём столбцы «Артикул» и «Модель» поменяны местами).','Можно выбрать сразу несколько файлов прайса (.xlsx). Каждый файл обновляет только свою марку: загрузка XIGMA не стирает MITSUDAI и ROYAL CLIMA. Рядом с кнопкой загрузки показаны загруженные марки: «XIGMA · 21 мод. (дата)».','В окне выбора — единый список On/Off всех загруженных марок по нужному BTU, от самой дешёвой цены. Марка видна в отдельной колонке, сверху кнопки «Все», «Xigma», «Mitsudai», «Royal Clima». Поиск и ручной ввод модели работают как раньше.']},
