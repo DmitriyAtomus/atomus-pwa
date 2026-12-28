@@ -1,4 +1,4 @@
-// v2.46.348: «Что закупить → УТМ» — группировка комплектов, раскрытие состава, режим комплекта, сводный заказ.
+// v2.46.349: «Что закупить → УТМ» — группировка комплектов, раскрытие состава, режим комплекта, сводный заказ.
 'use strict';
 
 const test = require('node:test');
@@ -176,11 +176,11 @@ test('app-4.js содержит предзаполнение штатной фо
   assert.ok(app4Code.includes('contract_item_id: ctx.contract_item_id'));
 });
 
-test('версия v2.46.348 согласована во всех файлах фронта', () => {
+test('версия v2.46.349 согласована во всех файлах фронта', () => {
   const vj = JSON.parse(fs.readFileSync(path.join(ROOT, 'version.json'), 'utf8'));
-  assert.equal(vj.version, 'v2.46.348');
+  assert.equal(vj.version, 'v2.46.349');
   assert.equal(vj.date, '28.12.2026');
-  assert.match(fs.readFileSync(path.join(ROOT, 'app-1.js'), 'utf8'), /APP_VERSION = "v2.46.348"/);
-  assert.match(fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8'), /atomus-v2.46.348/);
-  assert.match(fs.readFileSync(path.join(ROOT, 'app-3.js'), 'utf8'), /version:'v2.46.348'/);
+  assert.match(fs.readFileSync(path.join(ROOT, 'app-1.js'), 'utf8'), /APP_VERSION = "v2.46.349"/);
+  assert.match(fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8'), /atomus-v2.46.349/);
+  assert.match(fs.readFileSync(path.join(ROOT, 'app-3.js'), 'utf8'), /version:'v2.46.349'/);
 });
