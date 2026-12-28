@@ -801,11 +801,13 @@
   // ===== v2.46.341: конкретная сплит-система из прайса БИС для общей карточки «Наружный блок N» =====
   // В заказ и письмо уходит выбранная модель, а привязка строки остаётся к общей карточке:
   // закупка по договору закрывается, расчёт изделия не меняется.
-  var BIS_CATS = [['classic_onoff', 'Классические On/Off'], ['inverter', 'Инверторные'], ['semiprom_onoff', 'Полупром On/Off'], ['semiprom_inv', 'Полупром DC Inv'], ['multisplit', 'Мульти-сплит']];
+  // v2.46.345: в пикере только On/Off (классические и полупром On/Off), вкладок типа системы больше нет.
+  var BIS_CATS = [['classic_onoff', 'On/Off'], ['semiprom_onoff', 'Полупром On/Off']];
+  var BIS_BRAND_LABELS = { 'XIGMA': 'Xigma', 'MITSUDAI': 'Mitsudai', 'ROYAL CLIMA': 'Royal Clima' };
   var BIS_FORMS = [['wall', 'Настенная'], ['floor_ceil', 'Нап.-потолочная'], ['cassette', 'Кассетная'], ['column', 'Колонная'], ['duct', 'Канальная']];
-  var BIS_MANUAL = [['supplier_item_name', 'Модель', 'Например: XIGMA XGI-TX35RHA'], ['nc_kit', 'НС комплекта', 'НС-1496870'], ['nc_odu', 'НС наружного (ODU)', 'НС-1481137'], ['nc_idu', 'НС внутреннего (IDU)', 'НС-1481136'], ['price', 'Цена компл., ₽', 'Например: 30000']];
+  var BIS_MANUAL = [['supplier_item_name', 'Модель', 'Например: XIGMA XG-TXE35RHA'], ['nc_kit', 'НС комплекта', 'НС-1496870'], ['nc_odu', 'НС наружного (ODU)', 'НС-1481137'], ['nc_idu', 'НС внутреннего (IDU)', 'НС-1481136'], ['price', 'Цена компл., ₽', 'Например: 30000']];
   function bisState() {
-    return st.sup.bis || (st.sup.bis = { picks: {}, open: '', cat: '', form: '', q: '', manual: null, data: null, error: '', seq: 0, uploading: '', note: {} });
+    return st.sup.bis || (st.sup.bis = { picks: {}, open: '', cat: '', form: '', brand: '', q: '', manual: null, data: null, error: '', seq: 0, uploading: '', note: {}, brands: {}, brandsSeq: {} });
   }
   function rub(n) { return Number(n).toLocaleString('ru-RU', { maximumFractionDigits: 2 }).replace(/ /g, '\u00a0') + '\u00a0₽'; }
   function outdoorBtu(row) {
@@ -848,37 +850,57 @@
     });
     return { sum: sum, sets: sets, rest: rest, unpriced: unpriced, bare: bare };
   }
+  function bisBrandLabel(brand) {
+    var b = String(brand || '');
+    return BIS_BRAND_LABELS[b.toUpperCase()] || b.charAt(0).toUpperCase() + b.slice(1).toLowerCase();
+  }
+  function bisDate(value) {
+    if (!value) return '';
+    var d = new Date(String(value).replace(' ', 'T') + (/Z|[+-]\d\d:?\d\d$/.test(value) ? '' : 'Z'));
+    return isNaN(d) ? '' : d.toLocaleDateString('ru-RU');
+  }
+  function bisBrandButtons(d) {
+    var b = bisState(), counts = d.brand_counts || {}, brands = (d.brands || []).map(function (x) { return x.brand; });
+    Object.keys(counts).forEach(function (x) { if (brands.indexOf(x) < 0) brands.push(x); });
+    if (brands.length < 2 && !b.brand) return '';
+    var total = Object.keys(counts).reduce(function (n, k) { return n + counts[k]; }, 0);
+    var btn = function (key, label, n) {
+      var on = (b.brand || '') === key;
+      return '<button type="button" class="' + (on ? 'on' : '') + '" data-bis-brand="' + _esc(key) + '" aria-pressed="' + on + '"' + (n || on ? '' : ' disabled') + '>' + _esc(label) + ' <small>' + n + '</small></button>';
+    };
+    return '<div class="bis-brands" role="group" aria-label="Марка">' + btn('', 'Все', total) +
+      brands.map(function (x) { return btn(x, bisBrandLabel(x), counts[x] || 0); }).join('') + '</div>';
+  }
   function bisPickerResults(row) {
     var b = bisState(), d = b.data;
     if (b.error) return '<div class="bis-empty bad">' + _esc(b.error) + ' <button type="button" class="wtb-link" data-bis-retry>Повторить</button></div>';
     if (!d) return '<div class="bis-empty">Загружаем прайс…</div>';
     if (!d.price_total) return '<div class="bis-empty">Прайс ещё не загружен. Нажмите «Загрузить / обновить прайс БИС (.xlsx)» вверху карточки или введите модель вручную.</div>';
-    var chosen = bisPick(row), date = d.updated_at ? new Date(String(d.updated_at).replace(' ', 'T') + 'Z').toLocaleDateString('ru-RU') : '';
-    var html = '<div class="bis-filters"><div class="bis-tabs" role="group" aria-label="Тип системы">' + BIS_CATS.filter(function (c) { return c[0] !== 'multisplit' || (d.categories || {})[c[0]]; }).map(function (c) {
-      var n = (d.categories || {})[c[0]] || 0;
-      return '<button type="button" class="' + (b.cat === c[0] ? 'on' : '') + '" data-bis-cat="' + c[0] + '" aria-pressed="' + (b.cat === c[0]) + '"' + (n ? '' : ' disabled') + '>' + c[1] + ' <small>' + n + '</small></button>';
-    }).join('') + '</div><div class="bis-chips" role="group" aria-label="Тип внутреннего блока">' + BIS_FORMS.map(function (f) {
+    var chosen = bisPick(row), date = bisDate(d.updated_at);
+    var html = '<div class="bis-filters">' + bisBrandButtons(d) + '<div class="bis-chips" role="group" aria-label="Тип внутреннего блока">' + BIS_FORMS.map(function (f) {
       var n = (d.unit_forms || {})[f[0]] || 0;
       return '<button type="button" class="' + (b.form === f[0] ? 'on' : '') + '" data-bis-form="' + f[0] + '" aria-pressed="' + (b.form === f[0]) + '"' + (n ? '' : ' disabled') + '>' + f[1] + '</button>';
-    }).join('') + '</div></div>';
-    if (!d.items.length) return html + '<div class="bis-empty">Подходящих моделей нет. Измените поиск или введите модель вручную.</div>';
-    html += '<div class="bis-list"><table class="bis-table"><thead><tr><th>Модель и 3 НС-кода (комплект / ODU / IDU)</th><th>Тип блока</th><th>Мощность</th><th>Наличие</th><th class="r">Цена компл.</th><th class="r">Выбор</th></tr></thead><tbody>' +
+    }).join('') + '</div><span class="bis-only-onoff">Только On/Off</span></div>';
+    if (!d.items.length) return html + '<div class="bis-empty">Подходящих моделей нет. Измените поиск, марку или введите модель вручную.</div>';
+    html += '<div class="bis-list"><table class="bis-table"><thead><tr><th class="bis-brand-col">Марка</th><th>Модель и 3 НС-кода (комплект / ODU / IDU)</th><th>Тип блока</th><th>Мощность</th><th>Наличие</th><th class="r">Цена компл.</th><th class="r">Выбор</th></tr></thead><tbody>' +
       d.items.map(function (m) {
         var on = !!chosen && chosen.bis_price_item_id === m.id;
         var stock = m.in_stock === 1 ? '<span class="bis-stock ok">' + _esc(m.stock_note || 'В наличии') + '</span>'
           : m.in_stock === 0 ? '<span class="bis-stock wait">' + _esc(m.stock_note || 'Под заказ') + '</span>'
           : '<span class="bis-stock" title="В прайсе БИС нет остатков">Уточнить</span>';
-        return '<tr class="' + (on ? 'on' : '') + '"><td data-label="Модель"><b>' + _esc(m.brand + ' ' + m.model) + '</b><small>' + _esc(bisCodes(m)) + '</small></td>' +
-          '<td data-label="Тип блока">' + _esc(bisLabel(BIS_FORMS, m.unit_form)) + '</td><td data-label="Мощность">' + (m.power_kw ? Number(m.power_kw).toLocaleString('ru-RU', { minimumFractionDigits: 2 }) + '&nbsp;кВт' : '—') + '</td>' +
+        return '<tr class="' + (on ? 'on' : '') + '"><td class="bis-brand-col" data-label="Марка"><span class="bis-brand-tag">' + _esc(m.brand) + '</span></td>' +
+          '<td data-label="Модель"><b>' + _esc(m.model.toLowerCase().indexOf(m.brand.toLowerCase()) === 0 ? m.model : m.brand + ' ' + m.model) + '</b><small>' + _esc(bisCodes(m)) + '</small></td>' +
+          '<td data-label="Тип блока">' + _esc(bisLabel(BIS_FORMS, m.unit_form)) + (m.category === 'semiprom_onoff' ? '<small>полупром On/Off</small>' : '') + '</td><td data-label="Мощность">' + (m.power_kw ? Number(m.power_kw).toLocaleString('ru-RU', { minimumFractionDigits: 2 }) + '&nbsp;кВт' : '—') + '</td>' +
           '<td data-label="Наличие">' + stock + '</td><td class="r" data-label="Цена компл."><b>' + (m.price != null ? rub(m.price) : '—') + '</b></td>' +
           '<td class="r"><button type="button" class="btn btn-small ' + (on ? 'btn-primary' : 'btn-secondary') + '" data-bis-choose="' + Number(m.id) + '" aria-pressed="' + on + '">' + (on ? '✓ Выбрано' : 'Выбрать') + '</button></td></tr>';
       }).join('') + '</tbody></table></div>';
-    return html + '<div class="bis-meta">Показано: ' + d.items.length + (d.count > d.items.length ? ' из ' + d.count : '') + ' · всего в прайсе ' + d.price_total + (date ? ' · обновлён ' + date : '') + '</div>';
+    return html + '<div class="bis-meta">Показано: ' + d.items.length + (d.count > d.items.length ? ' из ' + d.count : '') + ' · On/Off в прайсе ' + d.price_total + (date ? ' · обновлён ' + date : '') + '</div>';
+
   }
   function bisPicker(row) {
     var b = bisState(), btu = outdoorBtu(row);
-    var html = '<div class="bis-panel" data-bis-panel="' + _esc(row.id) + '"><div class="bis-head"><b>Окно выбора из прайса БИС для «' + _esc(row.name) + '» (авто-фильтр: ' + btu + ' BTU · сначала дешевле)</b>' +
-      '<input type="search" class="wtb-search" aria-label="Поиск по прайсу БИС" placeholder="Поиск: Xigma, Royal, НС-код..." value="' + _esc(b.q) + '" data-bis-q></div>' +
+    var html = '<div class="bis-panel" data-bis-panel="' + _esc(row.id) + '"><div class="bis-head"><b>Окно выбора из прайса БИС для «' + _esc(row.name) + '» (авто-фильтр: ' + btu + ' BTU · On/Off всех марок, сначала дешевле)</b>' +
+      '<input type="search" class="wtb-search" aria-label="Поиск по прайсу БИС" placeholder="Поиск: Xigma, Mitsudai, Royal, НС-код..." value="' + _esc(b.q) + '" data-bis-q></div>' +
       '<div data-bis-results>' + bisPickerResults(row) + '</div>';
     if (!b.manual) html += '<button type="button" class="wtb-link bis-manual-open" data-bis-manual>Ввести вручную</button>';
     else html += '<div class="bis-manual"><b>Модель вручную</b><div class="bis-fields">' + BIS_MANUAL.map(function (f) {
@@ -922,10 +944,31 @@
       part((units.length ? '2. Вентиляция и прочее (в том же сводном заказе)' : 'Вентиляция и прочее'), rest) + '</tbody></table></div>';
   }
   function bisUploadHtml(group) {
-    var b = bisState(), busy = b.uploading === group.key;
+    var b = bisState(), busy = b.uploading === group.key, brands = b.brands[group.key];
+    var badges = Array.isArray(brands) && brands.length ? '<span class="bis-brand-badges" aria-label="Загруженные прайсы по маркам">' + brands.map(function (x) {
+      var date = bisDate(x.uploaded_at);
+      return '<span class="bis-brand-badge" title="' + _esc(x.brand) + ': доступно моделей On/Off — ' + (x.on_off || 0) + (date ? ', прайс загружен ' + date : '') + '">' +
+        _esc(x.brand) + ' · ' + (x.on_off || 0) + ' мод.' + (date ? ' (' + date + ')' : '') + '</span>';
+    }).join('') + '</span>' : '';
     return '<button type="button" class="btn btn-secondary btn-small" data-bis-upload="' + group.key + '"' + (busy ? ' disabled' : '') + '>' + (busy ? 'Загружаем прайс…' : 'Загрузить / обновить прайс БИС (.xlsx)') + '</button>' +
-      '<input type="file" accept=".xlsx" multiple hidden data-bis-file="' + group.key + '" aria-label="Файл прайса БИС">';
+      badges + '<input type="file" accept=".xlsx" multiple hidden data-bis-file="' + group.key + '" aria-label="Файлы прайса БИС (можно выбрать несколько)">';
   }
+  async function bisLoadBrands(group, force) {
+    var b = bisState();
+    if (!group || (!force && b.brands[group.key] !== undefined)) return;
+    b.brands[group.key] = b.brands[group.key] || null;
+    var seq = b.brandsSeq[group.key] = (b.brandsSeq[group.key] || 0) + 1;
+    try {
+      var data = await apiGet('/api/supply/bis-price?' + new URLSearchParams({ supplier_id: Number(group.id) }));
+      if (seq !== b.brandsSeq[group.key]) return;
+      b.brands[group.key] = (data && data.brands) || [];
+    } catch (e) {
+      if (seq !== b.brandsSeq[group.key]) return;
+      b.brands[group.key] = [];
+    }
+    renderKeepScroll();
+  }
+
   function bisFootText(group, picked) {
     var e = bisEstimate(picked), n = picked.length, inside = [];
     if (e.sets) inside.push(fmt(e.sets) + ' сплит-систем');
@@ -946,18 +989,14 @@
   async function bisLoad(keep) {
     var b = bisState(), row = bisOpenRow(), seq = ++b.seq;
     if (!row) return;
-    var url = '/api/supply/bis-price?' + new URLSearchParams({ supplier_id: Number(row.id.slice(1).split('|')[0]), btu: outdoorBtu(row), category: b.cat, unit_form: b.form, q: b.q.trim() });
+    var url = '/api/supply/bis-price?' + new URLSearchParams({ supplier_id: Number(row.id.slice(1).split('|')[0]), btu: outdoorBtu(row), brand: b.brand || '', unit_form: b.form, q: b.q.trim() });
     var data = null, error = '';
     try { data = await apiGet(url); } catch (e) { error = 'Прайс не открылся: ' + ((e && e.message) || 'нет связи') + '.'; }
     if (seq !== b.seq) return;
-    if (data && !data.items.length && data.price_total) {
-      // в текущей вкладке пусто — показываем первую, где модели есть
-      var has = function (list, counts) { return (list.filter(function (x) { return (counts || {})[x[0]]; })[0] || [''])[0]; };
-      var cat = b.cat, form = b.form;
-      if (!keep && !(data.categories || {})[b.cat]) { cat = has(BIS_CATS, data.categories); form = 'wall'; }
-      else form = has(BIS_FORMS, data.unit_forms);
-      if (cat && form && (cat !== b.cat || form !== b.form)) { b.cat = cat; b.form = form; return bisLoad(keep); }
+    if (data && !data.items.length && data.price_total && b.form && !keep) {
+      b.form = ''; return bisLoad(true);          // в этом типе блока пусто — показываем все On/Off
     }
+    if (data && Array.isArray(data.brands)) b.brands['s' + Number(row.id.slice(1).split('|')[0])] = data.brands;
     b.data = data; b.error = error;
     bisDraw();
   }
@@ -967,18 +1006,18 @@
     supSelect([row], true);            // выбранная модель сразу попадает в заказ
   }
   function handleBisClick(e) {
-    var el = e.target.closest('[data-bis-open],[data-bis-clear],[data-bis-cat],[data-bis-form],[data-bis-choose],[data-bis-manual],[data-bis-manual-save],[data-bis-retry],[data-bis-upload]');
+    var el = e.target.closest('[data-bis-open],[data-bis-clear],[data-bis-brand],[data-bis-form],[data-bis-choose],[data-bis-manual],[data-bis-manual-save],[data-bis-retry],[data-bis-upload]');
     if (!el) return !!e.target.closest('[data-bis-panel],[data-bis-file]');
     var b = bisState(), row = bisOpenRow();
     if (el.hasAttribute('data-bis-upload')) { st.container.querySelector('[data-bis-file="' + el.getAttribute('data-bis-upload') + '"]').click(); return true; }
     if (el.hasAttribute('data-bis-open')) {
       var id = el.getAttribute('data-bis-open'), opening = b.open !== id;
       b.open = opening ? id : ''; b.q = ''; b.manual = null; b.data = null; b.error = '';
-      if (opening) { var was = b.picks[id] || {}; b.cat = was.category || 'classic_onoff'; b.form = was.unit_form || 'wall'; }
+      if (opening) { var was = b.picks[id] || {}; b.brand = ''; b.form = was.unit_form || 'wall'; }
       renderKeepScroll();
       if (opening) bisLoad();
     } else if (el.hasAttribute('data-bis-clear')) { delete b.picks[el.getAttribute('data-bis-clear')]; renderKeepScroll(); }
-    else if (el.hasAttribute('data-bis-cat')) { b.cat = el.getAttribute('data-bis-cat'); b.form = b.form || 'wall'; bisDraw(); bisLoad(true); }
+    else if (el.hasAttribute('data-bis-brand')) { b.brand = el.getAttribute('data-bis-brand') || ''; bisDraw(); bisLoad(true); }
     else if (el.hasAttribute('data-bis-form')) { b.form = el.getAttribute('data-bis-form'); bisDraw(); bisLoad(true); }
     else if (el.hasAttribute('data-bis-retry')) { b.error = ''; b.data = null; bisDraw(); bisLoad(true); }
     else if (el.hasAttribute('data-bis-manual')) { b.manual = b.manual ? null : {}; renderKeepScroll(); }
@@ -1003,31 +1042,35 @@
     return true;
   }
   async function bisUpload(key, files) {
-    var b = bisState(), group = supGroup(key), done = [], failed = [];
+    var b = bisState(), group = supGroup(key);
     if (!group || !files.length || b.uploading) return;
     b.uploading = key; b.note[key] = ''; renderKeepScroll();
-    for (var i = 0; i < files.length; i++) {
-      var form = new FormData();
-      form.append('supplier_id', String(group.id)); form.append('file', files[i], files[i].name);
-      try {
-        var token = (typeof TOKEN_KEY !== 'undefined' && localStorage.getItem(TOKEN_KEY)) || '';
-        var resp = await fetch((typeof API_BASE !== 'undefined' ? API_BASE : '') + '/api/supply/bis-price/upload', { method: 'POST', headers: { Authorization: 'Bearer ' + token }, body: form });
-        var data = await resp.json().catch(function () { return {}; });
-        if (!resp.ok || !data.ok) throw new Error(data.message || 'ошибка сервера ' + resp.status);
-        done.push(data);
-      } catch (e) { failed.push(files[i].name + ': ' + ((e && e.message) || 'не загружен')); }
-    }
+    var data = null, error = '';
+    var form = new FormData();
+    form.append('supplier_id', String(group.id));
+    // один файл — поле file (как раньше), несколько — files: сервер обновляет каждую марку отдельно
+    files.forEach(function (f) { form.append(files.length > 1 ? 'files' : 'file', f, f.name); });
+    try {
+      var token = (typeof TOKEN_KEY !== 'undefined' && localStorage.getItem(TOKEN_KEY)) || '';
+      var resp = await fetch((typeof API_BASE !== 'undefined' ? API_BASE : '') + '/api/supply/bis-price/upload', { method: 'POST', headers: { Authorization: 'Bearer ' + token }, body: form });
+      data = await resp.json().catch(function () { return {}; });
+      if (!resp.ok || !data.ok) throw new Error(data.message || 'ошибка сервера ' + resp.status);
+    } catch (e) { error = (e && e.message) || 'не загружен'; }
     b.uploading = '';
-    if (done.length) {
-      var brands = {}, sum = function (k) { return done.reduce(function (n, d) { return n + (Number(d[k]) || 0); }, 0); };
-      done.forEach(function (d) { Object.keys(d.brands || {}).forEach(function (x) { brands[x] = 1; }); });
-      b.note[key] = 'Загружено моделей: ' + (sum('imported') + sum('updated')) + ' (' + Object.keys(brands).join(', ') + ')';
-      if (typeof showToast === 'function') showToast('Прайс БИС обновлён: новых ' + sum('imported') + ', обновлено ' + sum('updated'), 'success');
-    }
-    if (failed.length && typeof showToast === 'function') showToast('Не загружено — ' + failed.join('; '), 'error');
+    if (data && data.ok) {
+      if (Array.isArray(data.brand_summary)) b.brands[key] = data.brand_summary;
+      var parts = (data.files && data.files.length ? data.files : [data]).map(function (f) {
+        return (f.brand || Object.keys(f.brands || {}).join(', ')) + ' — ' + (f.on_off != null ? f.on_off : (Number(f.imported) || 0) + (Number(f.updated) || 0)) + ' мод. On/Off';
+      });
+      var bad = (data.errors || []).map(function (x) { return x.file + ': ' + x.message; });
+      b.note[key] = 'Прайс обновлён: ' + parts.join('; ') + (bad.length ? '. Не загружено — ' + bad.join('; ') : '');
+      if (typeof showToast === 'function') showToast(b.note[key], bad.length ? 'error' : 'success');
+    } else if (typeof showToast === 'function') showToast('Не загружено — ' + files.map(function (f) { return f.name; }).join(', ') + ': ' + error, 'error');
     renderKeepScroll();
+    if (!(data && Array.isArray(data.brand_summary))) bisLoadBrands(group, true);
     if (b.open) bisLoad();
   }
+
   function bindBis(root) {
     var timer;
     root.addEventListener('input', function (e) {
@@ -1317,6 +1360,7 @@
       '<div class="wsp-c-contracts" data-label="Договоры">' + contractChips(group) + '</div>' +
       '<div class="wsp-c-buy" data-label="К закупке" title="' + _esc(origin) + '">' + buyHtml + '<span class="wsp-sr"> к закупке</span></div>' +
       '<div class="wsp-actions">' + (open && bis ? bisUploadHtml(group) : '') + '<button type="button" class="btn btn-small wsp-toggle-btn' + (open ? ' on' : ' btn-secondary') + '" data-wsp-expand="' + group.key + '" aria-expanded="' + open + '">' + (open ? 'Свернуть' : 'Раскрыть') + '</button></div></div>';
+    if (open && bis) bisLoadBrands(group);
     if (open) {
       if (utm) {
         html += utmTable(group, utmKits) + utmFootHtml(utmKits);
