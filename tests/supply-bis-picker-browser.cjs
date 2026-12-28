@@ -118,7 +118,7 @@ function server(){
   await row('ZPW').locator('input[type=checkbox]').check();
   assert.match((await card.locator('.wsp-foot').innerText()).replace(/\u00a0/g,' '),/Отмечено позиций: 3 из 3 \(5 сплит-систем \+ 1 шт\.[\s\S]*32 700,5 ₽/);
   await card.locator('[data-wsp-letter]').click();
-  assert.match(await page.locator('[data-letter-text]').inputValue(),/Сплит-система MITSUDAI MD-12 \(НС-1000003\) — 4 компл\.[\s\S]*ZPW 2000\/14 L1/);
+  assert.match(await page.locator('[data-letter-text]').inputValue(),/MD-12-ODU \(НС-2000003\) — 4 шт\.[\s\S]*ZPW 2000\/14 L1/);
   await page.locator('#wtb-order-modal .modal-close').click();
   await card.locator('[data-wsp-order]').click();
   await page.locator('[data-wsp-create]:not([disabled])').click();
