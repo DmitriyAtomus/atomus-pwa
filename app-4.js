@@ -21790,6 +21790,7 @@ async function mfgOrderOpen(itemId) {
           '<button type="button" class="on" data-mat="">Как в чертежах</button>' +
           '<button type="button" data-mat="AISI 304">AISI 304</button>' +
           '<button type="button" data-mat="Черная сталь">Черная сталь</button>' +
+          '<button type="button" data-mat="Оцинкованная сталь">Оцинкованная сталь</button>' +
         '</div></div>' +
       '<div class="mo-zip"><i class="ti ti-file-zip" style="color:#B45309;"></i> ' +
         'В архив: <b>DXF</b> (лазер) + <b>PDF</b> (гибка) выбранных деталей + <b>ведомость XLSX</b> ' +
@@ -21971,10 +21972,15 @@ async function mfgOrderGo(itemId, send) {
   if (b2) { b2.disabled = true; if (send) b2.innerHTML = '<i class="ti ti-loader"></i> Отправка…'; }
   try {
     // apiPost без автоповтора — один fetch на попытку
+    const ctx = state._mfgOrderContext || {};
     const r = await apiPost('/api/mfg/items/' + itemId + '/order', {
       positions: positions, supplier_id: supId, send: !!send,
       material: f.material, subject: f.subject, body: f.body,
       request_id: requestId,
+      contract_id: ctx.contract_id || null,
+      contract_item_id: ctx.contract_item_id || null,
+      destination_type: ctx.destination_type || null,
+      destination_label: ctx.destination_label || null,
     });
     const j = (r && r.data) || {};
     if (!(r && r.ok && j.ok)) {
@@ -21999,12 +22005,294 @@ async function mfgOrderGo(itemId, send) {
       state.mfgCurrentItem.orders = j.orders || [];
       mfgSelParts('none');
     }
+    const doneCb = state._mfgOrderContext && state._mfgOrderContext.onDone;
+    state._mfgOrderContext = null;
     state._mfgOrderInFlight = false;
+    if (typeof doneCb === 'function') { try { doneCb(j); } catch (cbErr) {} }
   } catch (e) {
     showToast('Ошибка соединения', 'error');
     _unlock();
   }
 }
+
+
+// ---------- v2.46.346: предзаполнение штатной формы «Изготовление корпусов» из «Что закупить → УТМ» ----------
+function _mfgPickUtmSupplier(sups, preferred) {
+  const list = Array.isArray(sups) ? sups : [];
+  if (preferred && preferred.id) {
+    const byId = list.find(x => Number(x.id) === Number(preferred.id));
+    if (byId) return byId;
+  }
+  const utm = list.filter(x => /(^|[^а-яa-z0-9])утм($|[^а-яa-z0-9])/i.test(String(x.name || '').replace(/ё/gi, 'е')));
+  return utm.find(x => x.email) || utm[0] || null;
+}
+
+function _mfgConsolidatedFormData() {
+  const kits = (state._mfgConsolidatedKits || []).map((k, idx) => {
+    const inp = document.querySelector('#mfg-order-modal [data-ck-qty="' + idx + '"]');
+    const kc = Math.max(parseInt((inp || {}).value, 10) || k.kits_count || 1, 1);
+    const scale = k.kits_count > 0 ? kc / k.kits_count : 1;
+    const positions = (k.positions || []).map(p => ({
+      part_id: p.part_id,
+      component_id: p.component_id || null,
+      qty: k.mode === 'missing' && kc === k.kits_count
+        ? Math.max(Number(p.qty) || 1, 1)
+        : Math.max(Math.round((Number(p.qty_per_kit) || 1) * kc), 1)
+    }));
+    return {
+      item_id: Number(k.item_id),
+      kits_count: kc,
+      material: k.material || 'Черная сталь',
+      contract_id: k.contract_id || null,
+      contract_item_id: k.contract_item_id || null,
+      destination_label: k.destination_label || 'Склад',
+      mode: k.mode || 'full',
+      positions: positions
+    };
+  });
+  const supSel = state._mfgSupSel || null;
+  return {
+    kits: kits,
+    supplier_id: supSel ? supSel.id : null,
+    subject: (document.getElementById('mo-subject') || {}).value || '',
+    body: (document.getElementById('mo-body') || {}).value || ''
+  };
+}
+
+function mfgConsolidatedQtyStep(idx, delta) {
+  const inp = document.querySelector('#mfg-order-modal [data-ck-qty="' + idx + '"]');
+  if (!inp) return;
+  const v = Math.max(1, Math.min(999, (parseInt(inp.value, 10) || 1) + Number(delta || 0)));
+  inp.value = String(v);
+  mfgConsolidatedRefreshSummary();
+}
+
+function mfgConsolidatedRefreshSummary() {
+  const f = _mfgConsolidatedFormData();
+  const totalKits = f.kits.reduce((s, k) => s + k.kits_count, 0);
+  const totalPieces = f.kits.reduce((s, k) => s + k.positions.reduce((a, p) => a + p.qty, 0), 0);
+  const elK = document.getElementById('mo-ck-kits');
+  const elP = document.getElementById('mo-ck-pieces');
+  if (elK) elK.textContent = String(totalKits);
+  if (elP) elP.textContent = String(totalPieces);
+}
+
+async function mfgConsolidatedPreview() {
+  const f = _mfgConsolidatedFormData();
+  if (!f.kits.length) { showToast('Заказ пуст', 'error'); return; }
+  const supSel = state._mfgSupSel || null;
+  if (!supSel) { showToast('Выбери поставщика из списка', 'error'); return; }
+  if (!(supSel.email || '').trim()) {
+    showToast('У поставщика не заполнена почта — заполни в справочнике', 'error');
+    return;
+  }
+  let d = null;
+  try {
+    const r = await apiPost('/api/mfg/orders/consolidated/preview', f);
+    if (r && r.ok && r.data && r.data.ok) d = r.data;
+  } catch (e) {}
+  if (!d) { showToast('Не удалось собрать предпросмотр', 'error'); return; }
+  let m = document.getElementById('mfg-preview-modal');
+  if (m) m.remove();
+  m = document.createElement('div');
+  m.id = 'mfg-preview-modal';
+  m.className = 'modal-overlay visible';
+  m.style.zIndex = '1310';
+  m.onclick = (e) => { if (e.target === m) m.remove(); };
+  m.innerHTML = '<div class="modal" onclick="event.stopPropagation()" style="max-width:600px;max-height:92vh;display:flex;flex-direction:column;">' +
+    '<div class="modal-header"><h3><i class="ti ti-mail"></i> Проверь письмо перед отправкой</h3>' +
+      '<button class="icon-btn" onclick="document.getElementById(\'mfg-preview-modal\').remove()"><i class="ti ti-x"></i></button></div>' +
+    '<div class="modal-body" style="overflow-y:auto;">' +
+      '<div class="mp-head">' +
+        '<div><span class="k">От кого</span><b>Атомус Групп</b> <small>' + escapeHtml(d.from_addr || '') + '</small></div>' +
+        '<div><span class="k">Кому</span><b>' + escapeHtml(d.to_name || '') + '</b> <small>' + escapeHtml(d.to_addr || '') + '</small></div>' +
+        '<div><span class="k">Тема</span><b>' + escapeHtml(d.subject || '') + '</b></div>' +
+        '<div><span class="k">Вложение</span><span class="mp-zip"><i class="ti ti-file-zip"></i> ZIP: DXF + PDF + ведомость · ' +
+          d.kits_count + ' компл. · ' + d.pieces_count + ' дет.</span></div>' +
+      '</div>' +
+      '<div class="mp-body">' + escapeHtml(d.body || '') + '</div>' +
+    '</div>' +
+    '<div class="modal-footer">' +
+      '<button class="btn btn-secondary" onclick="document.getElementById(\'mfg-preview-modal\').remove()">Назад</button>' +
+      '<button class="btn btn-primary" id="mp-go" onclick="mfgConsolidatedGo(true)"><i class="ti ti-send"></i> Отправить</button>' +
+    '</div></div>';
+  document.body.appendChild(m);
+}
+
+async function mfgConsolidatedGo(send) {
+  if (state._mfgOrderInFlight) return;
+  const f = _mfgConsolidatedFormData();
+  if (!f.kits.length) { showToast('Заказ пуст', 'error'); return; }
+  if (send && (!state._mfgSupSel || !(state._mfgSupSel.email || '').trim())) {
+    showToast('Выбери поставщика с почтой', 'error'); return;
+  }
+  const requestId = (typeof crypto !== 'undefined' && crypto.randomUUID)
+    ? crypto.randomUUID() : ('utm-' + Date.now() + '-' + Math.random().toString(36).slice(2));
+  const b1 = document.getElementById('mo-dl');
+  const b2 = document.getElementById('mo-send');
+  const mpGo = document.getElementById('mp-go');
+  const _unlock = function () {
+    state._mfgOrderInFlight = false;
+    if (mpGo) { mpGo.disabled = false; mpGo.innerHTML = '<i class="ti ti-send"></i> Отправить'; }
+    if (b1) b1.disabled = false;
+    if (b2) { b2.disabled = false; b2.innerHTML = '<i class="ti ti-eye"></i> Посмотреть и отправить'; }
+  };
+  state._mfgOrderInFlight = true;
+  if (mpGo) { mpGo.disabled = true; mpGo.innerHTML = '<i class="ti ti-loader"></i> Отправка…'; }
+  if (b1) b1.disabled = true;
+  if (b2) { b2.disabled = true; if (send) b2.innerHTML = '<i class="ti ti-loader"></i> Отправка…'; }
+  try {
+    const r = await apiPost('/api/mfg/orders/consolidated', Object.assign({}, f, { send: !!send, request_id: requestId }));
+    const j = (r && r.data) || {};
+    if (!(r && r.ok && j.ok)) {
+      showToast(j.message || 'Не удалось сформировать сводный заказ УТМ', 'error');
+      _unlock(); return;
+    }
+    if (j.missing && j.missing.length) showToast('Внимание: ' + j.missing.join('; '), 'error');
+    showToast(send ? ('✉ ' + j.doc_number + ' отправлен поставщику' + (j.supply_order_id ? ' и передан в снабжение' : ''))
+                   : (j.doc_number + ' сформирован — качаем архив' + (j.supply_order_id ? ' · заказ заведён в снабжении' : '')), 'success');
+    if (!send) mfgOrderArchive(j.order_id, j.zip_name);
+    const mp = document.getElementById('mfg-preview-modal'); if (mp) mp.remove();
+    const m = document.getElementById('mfg-order-modal'); if (m) m.remove();
+    const doneCb = state._mfgOrderContext && state._mfgOrderContext.onDone;
+    state._mfgOrderContext = null;
+    state._mfgConsolidatedKits = null;
+    state._mfgOrderInFlight = false;
+    if (typeof doneCb === 'function') { try { doneCb(j); } catch (cbErr) {} }
+  } catch (e) {
+    showToast('Ошибка соединения', 'error');
+    _unlock();
+  }
+}
+
+window.openUtmOrderFromWtb = async function (kits, supplierInfo, onDone) {
+  if (!Array.isArray(kits) || !kits.length) return;
+  try {
+    const d = await apiGet('/api/suppliers');
+    state._mfgSups = d.suppliers || [];
+  } catch (e) { state._mfgSups = state._mfgSups || []; }
+  const pickedSup = _mfgPickUtmSupplier(state._mfgSups, supplierInfo);
+
+  // Одиночный комплект → открываем штатную форму mfgOrderOpen с предзаполнением
+  if (kits.length === 1) {
+    const kit = kits[0];
+    let it = null;
+    try { it = await apiGet('/api/mfg/items/' + kit.item_id); } catch (e) {}
+    if (!it || !it.id) {
+      showToast('Не удалось загрузить карточку корпуса #' + kit.item_id, 'error');
+      return;
+    }
+    state.mfgCurrentItem = it;
+    const sel = _mfgSelMap(it);
+    Object.keys(sel).forEach(k => delete sel[k]);
+    const qtyByPart = {};
+    (kit.positions || []).forEach(p => {
+      if (p.part_id && p.qty > 0) {
+        sel[p.part_id] = true;
+        qtyByPart[p.part_id] = Math.max(Number(p.qty) || 1, 1);
+      }
+    });
+    state._mfgOrderPrefill = { itemId: Number(it.id), qtyByPart: qtyByPart };
+    state._mfgOrderContext = {
+      contract_id: kit.contract_id || null,
+      contract_item_id: kit.contract_item_id || null,
+      destination_type: kit.destination_type || (kit.contract_id ? 'contract' : 'stock'),
+      destination_label: kit.destination_label || 'Склад',
+      onDone: onDone
+    };
+    await mfgOrderOpen(Number(it.id));
+    // Предзаполняем материал, поставщика УТМ и показываем бейдж назначения
+    const matBox = document.getElementById('mo-mat');
+    if (matBox && kit.material) {
+      const targetBtn = Array.from(matBox.querySelectorAll('button')).find(
+        b => (b.dataset.mat || '').toLowerCase() === String(kit.material).toLowerCase()
+      );
+      if (targetBtn) {
+        matBox.querySelectorAll('button').forEach(x => x.className = '');
+        targetBtn.className = 'on';
+      }
+    }
+    if (pickedSup) mfgSupPick(pickedSup.id);
+    const bodyEl = document.querySelector('#mfg-order-modal .modal-body');
+    if (bodyEl) {
+      const note = document.createElement('div');
+      note.className = 'mo-zip';
+      note.style.background = '#eff6ff';
+      note.style.borderColor = '#bfdbfe';
+      note.innerHTML = '<i class="ti ti-link" style="color:#2563eb;"></i> ' +
+        '<b>Назначение:</b> ' + escapeHtml(kit.destination_label || 'Склад') +
+        (kit.contract_id ? ' — при приёмке УПД детали автоматически встанут в резерв под договор.' : ' — при приёмке УПД детали оприходуются на свободный остаток склада.');
+      bodyEl.insertBefore(note, bodyEl.firstChild);
+    }
+    return;
+  }
+
+  // Сводный заказ из нескольких комплектов (в т.ч. разных сталей и договоров)
+  state._mfgConsolidatedKits = kits;
+  state._mfgOrderContext = { onDone: onDone };
+  state._mfgSupSel = null;
+  const totalKits = kits.reduce((s, k) => s + Number(k.kits_count || 1), 0);
+  const totalPieces = kits.reduce((s, k) => s + (k.positions || []).reduce((a, p) => a + Number(p.qty || 1), 0), 0);
+  const autoSubject = 'Атомус Групп — сводный заказ на изготовление корпусов (' + kits.length + ' компл., ' + totalKits + ' шт., ' + totalPieces + ' дет.)';
+  const bodyLines = [
+    'Добрый день! Просим изготовить комплекты корпусов по вложению: раскрой DXF, гибка по PDF, количество и марки стали — в ведомости.',
+    '', 'Состав заказа:'
+  ].concat(kits.map((k, i) => {
+    const pcs = (k.positions || []).reduce((a, p) => a + Number(p.qty || 1), 0);
+    return (i + 1) + '. ' + (k.designation || '') + ' ' + (k.name || '') + ' — ' + k.kits_count + ' компл. (' + pcs + ' дет.), материал: ' + (k.material || 'Черная сталь') + ' [' + (k.destination_label || 'Склад') + ']';
+  })).concat(['', 'О сроках изготовления сообщите ответным письмом.']).join('\n');
+
+  let m = document.getElementById('mfg-order-modal');
+  if (m) m.remove();
+  m = document.createElement('div');
+  m.id = 'mfg-order-modal';
+  m.className = 'modal-overlay visible';
+  m.onclick = (e) => { if (e.target === m) m.remove(); };
+  m.innerHTML = '<div class="modal" onclick="event.stopPropagation()" style="max-width:720px;max-height:92vh;display:flex;flex-direction:column;">' +
+    '<div class="modal-header"><h3><i class="ti ti-package-export"></i> Сводный заказ на изготовление корпусов УТМ</h3>' +
+      '<button class="icon-btn" onclick="document.getElementById(\'mfg-order-modal\').remove()"><i class="ti ti-x"></i></button></div>' +
+    '<div class="modal-body" style="overflow-y:auto;display:flex;flex-direction:column;gap:12px;">' +
+      '<div class="mo-kitbar">' +
+        '<div class="mo-kit-copy"><b>Корпусов в заказе: ' + kits.length + '</b>' +
+          '<span>Ведомость и папки архива разбиваются по маркам стали, чтобы на УТМ не перепутали листы</span></div>' +
+        '<div class="mo-kit-total"><b><span id="mo-ck-kits">' + totalKits + '</span> компл. · <span id="mo-ck-pieces">' + totalPieces + '</span> дет.</b><span>в заказе</span></div>' +
+      '</div>' +
+      '<div><div class="mo-sec">КОМПЛЕКТЫ В ЗАКАЗЕ — КОЛИЧЕСТВО МОЖНО ПОПРАВИТЬ</div>' +
+        kits.map((k, idx) => {
+          const pcs = (k.positions || []).reduce((a, p) => a + Number(p.qty || 1), 0);
+          return '<div class="mo-row" data-ck-idx="' + idx + '">' +
+            '<span class="ds">' + escapeHtml(k.designation || '—') + '</span>' +
+            '<span class="nm"><b>' + escapeHtml(k.name || k.product_name || '') + '</b><br>' +
+              '<small>' + escapeHtml(k.material || 'Черная сталь') + ' · ' + escapeHtml(k.destination_label || 'Склад') + ' · ' + pcs + ' дет.</small></span>' +
+            '<div class="mo-kit-stepper" style="margin-left:auto;">' +
+              '<button type="button" onclick="mfgConsolidatedQtyStep(' + idx + ',-1)">−</button>' +
+              '<input type="number" min="1" max="999" data-ck-qty="' + idx + '" value="' + k.kits_count + '" oninput="mfgConsolidatedRefreshSummary()">' +
+              '<button type="button" onclick="mfgConsolidatedQtyStep(' + idx + ',1)">+</button>' +
+            '</div>' +
+          '</div>';
+        }).join('') + '</div>' +
+      '<div class="mo-zip"><i class="ti ti-file-zip" style="color:#B45309;"></i> ' +
+        'В архив: папки по маркам стали с <b>DXF</b> (лазер) + <b>PDF</b> (гибка) + сводная <b>ведомость XLSX</b> с назначением (договор / склад). При приёмке УПД договорные комплекты автоматически встанут в резерв.</div>' +
+      '<div><div class="mo-sec">ПОСТАВЩИК</div>' +
+        '<div style="display:flex;gap:8px;">' +
+          '<div class="mo-combo" style="flex:1;">' +
+            '<input class="form-input" id="mo-sup-inp" autocomplete="off" placeholder="🔍 Поставщик" oninput="mfgSupDD(this.value)" onfocus="mfgSupDD(this.value)" onblur="setTimeout(() => { const d = document.getElementById(\'mo-sup-dd\'); if (d) d.style.display = \'none\'; }, 180)">' +
+            '<div class="mo-dd" id="mo-sup-dd" style="display:none;"></div>' +
+          '</div>' +
+          '<button class="btn btn-secondary" onclick="mfgSupsOpen()" title="Справочник поставщиков"><i class="ti ti-settings"></i></button>' +
+        '</div></div>' +
+      '<div class="form-group" style="margin:0;"><label class="form-label">Тема письма</label>' +
+        '<input class="form-input" id="mo-subject" value="' + escapeHtml(autoSubject) + '"></div>' +
+      '<div class="form-group" style="margin:0;"><label class="form-label">Текст письма</label>' +
+        '<textarea class="form-input" id="mo-body" rows="5">' + escapeHtml(bodyLines) + '</textarea></div>' +
+    '</div>' +
+    '<div class="modal-footer">' +
+      '<button class="btn btn-secondary" id="mo-dl" onclick="mfgConsolidatedGo(false)"><i class="ti ti-download"></i> Скачать архив</button>' +
+      '<button class="btn btn-primary" id="mo-send" onclick="mfgConsolidatedPreview()"><i class="ti ti-eye"></i> Посмотреть и отправить</button>' +
+    '</div></div>';
+  document.body.appendChild(m);
+  if (pickedSup) mfgSupPick(pickedSup.id);
+};
 
 async function mfgOrderArchive(orderId, name) {
   try {

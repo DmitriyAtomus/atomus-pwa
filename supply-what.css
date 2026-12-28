@@ -845,6 +845,39 @@ button.wsp-badge.orange.count:disabled{background:#fff;border-color:var(--wtb-bo
   .wtb-flex-field{grid-row:auto;grid-column:2 !important}
 }
 
+
+/* ===== v2.46.346: УТМ · корпуса целыми комплектами ===== */
+.wsp-card.utm { border-color: #bfdbfe; }
+.utm-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px; background: #eff6ff; border-bottom: 1px solid #dbeafe; flex-wrap: wrap; }
+.utm-banner-l { display: flex; align-items: center; gap: 8px; font-size: 14px; color: #1e3a5f; }
+.utm-banner-r { font-size: 12px; color: #64748b; }
+.utm-pill-cnt { display: inline-block; padding: 2px 9px; border-radius: 999px; background: #dbeafe; color: #1d4ed8; font-size: 12px; font-weight: 700; }
+.utm-steel { display: inline-block; padding: 3px 9px; border-radius: 999px; font-size: 12px; font-weight: 700; white-space: nowrap; }
+.utm-steel.aisi { background: #e0f2fe; color: #0369a1; border: 1px solid #bae6fd; }
+.utm-steel.black { background: #f1f5f9; color: #334155; border: 1px solid #cbd5e1; }
+.utm-steel.galv { background: #fef3c7; color: #92400e; border: 1px solid #fde68a; }
+.utm-dest { display: inline-block; padding: 3px 9px; border-radius: 8px; font-size: 12.5px; white-space: nowrap; }
+.utm-dest.contract { background: #f8fafc; color: #0f172a; border: 1px solid #cbd5e1; }
+.utm-dest.stock { background: #f0fdf4; color: #166534; border: 1px solid #bbf7d0; }
+.utm-files { display: inline-flex; gap: 4px; flex-wrap: nowrap; }
+.utm-file { display: inline-block; padding: 2px 6px; border-radius: 6px; font-size: 11.5px; font-weight: 700; }
+.utm-file.ok { background: #dcfce7; color: #166534; }
+.utm-file.miss { background: #f1f5f9; color: #94a3b8; }
+.utm-partial-tag { display: inline-block; margin-top: 3px; padding: 1px 7px; border-radius: 999px; background: #fef3c7; color: #92400e; font-size: 11px; font-weight: 600; }
+.utm-act-wrap { display: inline-flex; gap: 6px; justify-content: flex-end; flex-wrap: nowrap; }
+.utm-parts-row td { padding: 0 !important; background: #f8fafc; }
+.utm-parts-box { padding: 10px 16px 12px 42px; border-top: 1px solid #e2e8f0; border-bottom: 1px solid #e2e8f0; }
+.utm-parts-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.utm-parts-table th { text-align: left; font-weight: 600; color: #64748b; padding: 4px 8px; border-bottom: 1px solid #e2e8f0; }
+.utm-parts-table td { padding: 5px 8px; border-bottom: 1px solid #f1f5f9; color: #0f172a; }
+.utm-parts-table th.r, .utm-parts-table td.r { text-align: right; white-space: nowrap; }
+.utm-p-desig { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: #1e3a5f; white-space: nowrap; padding-right: 18px !important; }
+.utm-p-stock { color: #15803d; font-weight: 600; }
+.utm-p-stock small { font-weight: 500; opacity: 0.8; }
+.utm-mode-bar { display: flex; align-items: center; gap: 18px; padding: 10px 14px; background: #f8fafc; border-top: 1px solid #e2e8f0; font-size: 13px; flex-wrap: wrap; }
+.utm-mode-opt { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; color: #0f172a; }
+.utm-loose { padding: 8px 14px; border-top: 1px solid #e2e8f0; font-size: 13px; color: #475569; }
+.utm-loose summary { cursor: pointer; font-weight: 600; }
 /* v2.46.345: пикер БИС — только On/Off, марки и бейджи загруженных прайсов */
 .bis-brand-badges{display:inline-flex;flex-wrap:wrap;gap:6px;align-items:center}
 .bis-brand-badge{display:inline-flex;align-items:center;padding:4px 10px;border-radius:999px;border:1px solid #c7d7f5;background:#eef4ff;color:#1e3a8a;font-size:12px;font-weight:600;white-space:nowrap;font-variant-numeric:tabular-nums}
