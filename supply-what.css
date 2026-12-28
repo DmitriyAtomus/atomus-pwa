@@ -763,3 +763,31 @@ button.wsp-badge.orange.count:disabled{background:#fff;border-color:var(--wtb-bo
  .rsv-actions{justify-content:flex-end}
  .rsv-btn{flex:1}
 }
+/* v2.46.343: ручное сопоставление свободных строк счёта и добавление позиций в пустой счёт */
+.wtb-flex-block{margin-top:12px;padding:10px 12px;border:1px solid #e7c88b;border-radius:10px;background:#fffaf0;color:#3d3320}
+.wtb-flex-manual{border-color:#e7c88b}
+.wtb-flex-create{border-color:#bcd3ee;background:#f1f6fd;color:#1f3d60}
+.wtb-flex-block>b{display:block;margin-bottom:4px}
+.wtb-flex-block>small{display:block;margin-bottom:8px;color:#5d6675}
+.wtb-flex-needs{display:grid;gap:3px;margin:0 0 8px;padding:6px 8px;border-radius:8px;background:#fff;border:1px dashed #e0cfa6;font-size:12px}
+.wtb-flex-row,.wtb-flex-free{display:grid;grid-template-columns:auto minmax(0,1fr) minmax(0,1fr);gap:6px 8px;align-items:center;padding:8px 6px;border-top:1px solid rgba(120,130,150,.18)}
+.wtb-flex-row.on{background:#fff4dc;border-radius:8px}
+.wtb-flex-check{display:flex;align-items:center;margin:0;grid-row:1}
+.wtb-flex-check input{width:18px;height:18px;margin:0;cursor:pointer}
+.wtb-flex-name{grid-column:2 / -1;min-width:0;overflow-wrap:anywhere}
+.wtb-flex-name>b{display:block;font-weight:600}
+.wtb-flex-name>small{display:block;color:#5d6675}
+.wtb-flex-field{grid-row:2;display:grid;gap:2px;font-size:11px;color:#5d6675;min-width:0}
+.wtb-flex-field:first-of-type,.wtb-flex-row>.wtb-flex-field:nth-of-type(2){grid-column:2}
+.wtb-flex-row>.wtb-flex-field:last-of-type{grid-column:3}
+.wtb-flex-create .wtb-flex-row>.wtb-flex-field:first-of-type{grid-column:2}
+.wtb-flex-field input,.wtb-flex-field select{width:100%;min-width:0;box-sizing:border-box;padding:6px 7px;border:1px solid #cbd8e8;border-radius:7px;background:#fff;font:inherit;font-size:13px;color:#1d2b3f}
+.wtb-flex-field input:disabled,.wtb-flex-field select:disabled{background:#f0f2f6;color:#8a94a6}
+.wtb-flex-field>small{color:#5d6675}
+.wtb-flex-hint{margin-top:8px;font-size:12px;color:#255782;overflow-wrap:anywhere}
+.wtb-flex-hint.bad{color:#9c2d22}
+@media(max-width:780px){
+  .wtb-flex-row,.wtb-flex-free{grid-template-columns:auto minmax(0,1fr)}
+  .wtb-flex-name{grid-column:2}
+  .wtb-flex-field{grid-row:auto;grid-column:2 !important}
+}
