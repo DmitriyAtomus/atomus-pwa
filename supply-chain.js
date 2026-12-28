@@ -558,10 +558,163 @@
       '<div class="sc-oc-row"><button class="btn btn-secondary btn-small" onclick="scInvLinesAccept(' + Number(orderId) + ')"><i class="ti ti-check"></i> Добавить выбранные</button></div></div>';
   }
 
+  /** v2.46.349: текст бейджа НДС для панели сопоставления строк счёта. */
+  function scVatBadgeText(vat) {
+    if (!vat || typeof vat !== 'object') return 'Цены с НДС';
+    if (vat.mode === 'no_vat') return 'Без НДС';
+    if (vat.mode === 'on_top') {
+      const r = Number(vat.rate || 0);
+      return 'НДС ' + (r > 0 ? r + '% ' : '') + 'пересчитан (цены с НДС)';
+    }
+    return Number(vat.rate || 0) > 0 ? ('В т.ч. НДС ' + Number(vat.rate) + '%') : 'Цены с НДС';
+  }
+
+  /** v2.46.349: панель авто- и ручного сопоставления строк счёта с supply_order_items (цены С НДС). */
+  function scInvMatchHtml(orderId, data, showPrices = true) {
+    const lines = (data && Array.isArray(data.lines)) ? data.lines : [];
+    const orderItems = (data && Array.isArray(data.order_items)) ? data.order_items : [];
+    if (!lines.length) return '';
+
+    const ordById = {};
+    orderItems.forEach(oi => { ordById[Number(oi.id)] = oi; });
+
+    const pending = lines.filter(l => !l.added && l.match_status !== 'skipped');
+    const matched = lines.filter(l => l.added && (l.match_status === 'auto' || l.match_status === 'manual' || l.match_status === 'added'));
+    const skipped = lines.filter(l => l.match_status === 'skipped');
+    const vatText = scVatBadgeText(data && data.vat);
+
+    const optHtml = (l, currentSel) => {
+      const opts = [];
+      orderItems.forEach(oi => {
+        const val = 'oi:' + Number(oi.id);
+        const sel = currentSel === val ? ' selected' : '';
+        const pTxt = (showPrices && oi.price != null && Number(oi.price) > 0) ? (' · ' + money(oi.price)) : ' · без цены';
+        const label = (oi.item_name || 'Позиция #' + oi.id) + ' (' + (oi.qty || 1) + ' ' + (oi.unit || 'шт.') + pTxt + ')';
+        opts.push('<option value="' + val + '"' + sel + '>' + esc(label) + '</option>');
+      });
+      opts.push('<option value="add_new"' + (currentSel === 'add_new' ? ' selected' : '') + '>+ Добавить как новую строку заказа</option>');
+      opts.push('<option value="skip"' + (currentSel === 'skip' ? ' selected' : '') + '>Пропустить / не учитывать</option>');
+      return opts.join('');
+    };
+
+    const renderManualRow = (l, forceRemap) => {
+      const defVal = forceRemap && l.matched_order_item_id
+        ? ('oi:' + Number(l.matched_order_item_id))
+        : (l.suggested_order_item_id && l.suggested_action === 'match'
+            ? ('oi:' + Number(l.suggested_order_item_id))
+            : (l.suggested_action === 'skip' ? 'skip' : 'add_new'));
+      const pwv = l.suggested_price_with_vat != null ? l.suggested_price_with_vat : (l.price_with_vat != null ? l.price_with_vat : l.price);
+      const sumWv = l.sum_with_vat != null ? l.sum_with_vat : (pwv != null ? Number(pwv) * Number(l.qty || 1) : null);
+      const priceVal = (pwv != null && Number.isFinite(Number(pwv))) ? String(Number(pwv)) : '';
+      return '<div class="sc-im-row" data-idx="' + Number(l.idx) + '"' +
+        (l.match_item_id ? ' data-cat-item="' + Number(l.match_item_id) + '"' : '') +
+        (forceRemap ? ' data-force="1"' : '') + '>' +
+        '<div class="sc-im-src">' +
+          '<div class="sc-im-name">' + esc(l.name) + '</div>' +
+          '<div class="sc-im-meta">' +
+            '<span>' + esc(String(l.qty || 1)) + ' ' + esc(l.unit || 'шт.') + '</span>' +
+            (showPrices && pwv != null ? '<span>· ' + money(pwv) + ' с НДС</span>' : '') +
+            (showPrices && sumWv != null ? '<span class="sc-im-sum">· ' + money(sumWv) + '</span>' : '') +
+          '</div>' +
+          (l.reason ? '<div class="sc-im-reason">' + esc(l.reason) + '</div>' : '') +
+        '</div>' +
+        '<div class="sc-im-dst">' +
+          '<select class="sc-im-select" aria-label="Строка заказа для ' + esc(l.name) + '">' + optHtml(l, defVal) + '</select>' +
+          (showPrices
+            ? '<div class="sc-im-price-wrap"><input type="number" step="0.01" min="0" class="sc-im-price" value="' + esc(priceVal) + '" placeholder="Цена с НДС" title="Цена за единицу с НДС, ₽"><span class="sc-im-rub">₽ с НДС</span></div>'
+            : '') +
+        '</div>' +
+      '</div>';
+    };
+
+    const pendingHtml = pending.length
+      ? '<div class="sc-im-section">' +
+          '<div class="sc-im-sec-title">Требуют ручного сопоставления (' + pending.length + ')</div>' +
+          '<div class="sc-im-list">' + pending.map(l => renderManualRow(l, false)).join('') + '</div>' +
+          '<div class="sc-im-actions">' +
+            '<button type="button" class="btn btn-primary btn-small" onclick="scInvMatchApply(' + Number(orderId) + ')"><i class="ti ti-check"></i> Применить сопоставление</button>' +
+            '<span class="sc-sub">Цены с НДС запишутся в выбранные строки заказа без дублей</span>' +
+          '</div>' +
+        '</div>'
+      : '';
+
+    const matchedHtml = matched.length
+      ? '<details class="sc-im-done"' + (pending.length ? '' : ' open') + '>' +
+          '<summary class="sc-im-done-sum">Сопоставленные строки счёта (' + matched.length + ')' +
+            (skipped.length ? ' · пропущено: ' + skipped.length : '') + '</summary>' +
+          '<div class="sc-im-done-list">' +
+            matched.map(l => {
+              const oi = l.matched_order_item_id ? ordById[Number(l.matched_order_item_id)] : null;
+              const pwv = l.suggested_price_with_vat != null ? l.suggested_price_with_vat : (l.price_with_vat != null ? l.price_with_vat : l.price);
+              const tag = l.match_status === 'auto' ? 'авто' : (l.match_status === 'added' ? 'добавлена' : 'вручную');
+              return '<div class="sc-im-done-row" data-done-idx="' + Number(l.idx) + '">' +
+                '<div class="sc-im-done-l">' +
+                  '<span class="sc-im-done-inv">' + esc(l.name) + '</span>' +
+                  '<span class="sc-im-arrow">→</span>' +
+                  '<span class="sc-im-done-ord">' + esc(oi ? oi.item_name : (l.match_status === 'added' ? 'Новая строка заказа' : '—')) + '</span>' +
+                '</div>' +
+                '<div class="sc-im-done-r">' +
+                  (showPrices && pwv != null ? '<span class="sc-im-pill sc-im-pill-ok">' + money(pwv) + '</span>' : '') +
+                  '<span class="sc-im-tag">' + tag + '</span>' +
+                  (orderItems.length ? '<button type="button" class="sc-im-remap-btn" onclick="scInvMatchRemap(' + Number(orderId) + ',' + Number(l.idx) + ')">Изменить</button>' : '') +
+                '</div>' +
+              '</div>';
+            }).join('') +
+          '</div>' +
+        '</details>'
+      : '';
+
+    return '<div class="sc-invlines sc-im-panel" id="sc-invlines-' + Number(orderId) + '">' +
+      '<div class="sc-im-head">' +
+        '<div class="sc-im-title"><i class="ti ti-arrows-join-2"></i> Сопоставление счёта с заказом</div>' +
+        '<div class="sc-im-badges">' +
+          '<span class="sc-im-pill sc-im-pill-vat">' + esc(vatText) + '</span>' +
+          (matched.length ? '<span class="sc-im-pill sc-im-pill-ok">Сопоставлено: ' + matched.length + '</span>' : '') +
+          (pending.length ? '<span class="sc-im-pill sc-im-pill-warn">Нужно проверить: ' + pending.length + '</span>' : '<span class="sc-im-pill sc-im-pill-ok">Готово ✓</span>') +
+        '</div>' +
+      '</div>' +
+      pendingHtml +
+      matchedHtml +
+    '</div>';
+  }
+
+  /** v2.46.349: сбор payload из формы ручного сопоставления (работает и в браузере, и в тестах). */
+  function scBuildInvMatchLines(rows) {
+    const out = [];
+    (rows || []).forEach(r => {
+      const idx = Number(r.idx);
+      if (!Number.isFinite(idx)) return;
+      const val = String(r.selection || '');
+      const price = (r.price !== '' && r.price !== null && r.price !== undefined && Number.isFinite(Number(r.price)))
+        ? Number(r.price) : undefined;
+      const force = !!r.force;
+      if (val.startsWith('oi:')) {
+        const oid = Number(val.slice(3));
+        if (oid > 0) {
+          const entry = { idx, action: 'match', order_item_id: oid };
+          if (price !== undefined) entry.price = price;
+          if (force) entry.force = true;
+          out.push(entry);
+        }
+      } else if (val === 'add_new') {
+        const entry = { idx, action: 'add_new', create: !r.cat_item_id };
+        if (r.cat_item_id) entry.item_id = Number(r.cat_item_id);
+        if (price !== undefined) entry.price = price;
+        if (force) entry.force = true;
+        out.push(entry);
+      } else if (val === 'skip') {
+        const entry = { idx, action: 'skip' };
+        if (force) entry.force = true;
+        out.push(entry);
+      }
+    });
+    return out;
+  }
+
   const api = {
     scPaymentNeedsDest, scCompletePaymentDetails, scFillPaymentDefaults, scPaymentKind,
     scHidePurchaseKind, SC_PAYMENT_DEFAULT_KIND, SC_PAYMENT_DEFAULT_DEST, SC_FLAGS,
-    scInvLinesHtml,
+    scInvLinesHtml, scInvMatchHtml, scVatBadgeText, scBuildInvMatchLines,
     SC_KINDS, SC_DESTS, SC_STEPS, SC_STATUS, SC_STEP_OF,
     scItemDestOk, scMissingDest, scApplyBulk, scDestChipHtml, scStepperHtml, scKindLabel,
     scGroupWaiting, scWaitPaneHtml, scWaitRowHtml, scStuckPaneHtml,
@@ -1288,15 +1441,67 @@
     };
   }
 
+  const _scInvMatchCache = {};
   root.scLoadInvLines = async function (id, showPrices) {
     try {
       const d = await root.apiGet('/api/supply-orders/' + Number(id) + '/invoice-lines');
-      const html = root.scInvLinesHtml(id, (d && d.lines) || [], showPrices);
+      _scInvMatchCache[Number(id)] = { data: d, showPrices: showPrices !== false };
+      const html = (d && (Array.isArray(d.order_items) || d.vat))
+        ? root.scInvMatchHtml(id, d, showPrices)
+        : root.scInvLinesHtml(id, (d && d.lines) || [], showPrices);
       const box = document.querySelector('#sup-ord-detail .sc-order-chain');
-      if (!box || !html || document.getElementById('sc-invlines-' + Number(id))) return;
+      if (!box || !html) return;
+      const prev = document.getElementById('sc-invlines-' + Number(id));
+      if (prev) prev.remove();
       const div = document.createElement('div'); div.innerHTML = html;
       box.appendChild(div.firstChild);
     } catch (e) { /* предложение необязательно */ }
+  };
+  root.scInvMatchRemap = function (id, idx) {
+    const cached = _scInvMatchCache[Number(id)];
+    if (!cached || !cached.data) return;
+    const d = cached.data;
+    const cloned = Object.assign({}, d, {
+      lines: (d.lines || []).map(l => Number(l.idx) === Number(idx)
+        ? Object.assign({}, l, { added: false, match_status: 'pending', suggested_action: 'match',
+            suggested_order_item_id: l.matched_order_item_id || l.suggested_order_item_id,
+            reason: 'Перепривязка строки' })
+        : l)
+    });
+    const prev = document.getElementById('sc-invlines-' + Number(id));
+    if (!prev) return;
+    const div = document.createElement('div');
+    div.innerHTML = root.scInvMatchHtml(id, cloned, cached.showPrices);
+    const row = div.querySelector('.sc-im-row[data-idx="' + Number(idx) + '"]');
+    if (row) row.setAttribute('data-force', '1');
+    prev.replaceWith(div.firstChild);
+  };
+  root.scInvMatchApply = async function (id) {
+    const panel = document.getElementById('sc-invlines-' + Number(id));
+    if (!panel) return;
+    const rows = Array.from(panel.querySelectorAll('.sc-im-row')).map(el => {
+      const sel = el.querySelector('.sc-im-select');
+      const inp = el.querySelector('.sc-im-price');
+      return {
+        idx: Number(el.getAttribute('data-idx')),
+        selection: sel ? sel.value : '',
+        price: inp ? inp.value : '',
+        cat_item_id: Number(el.getAttribute('data-cat-item')) || null,
+        force: el.getAttribute('data-force') === '1',
+      };
+    });
+    const lines = root.scBuildInvMatchLines(rows);
+    if (!lines.length) { root.showToast('Нет строк для применения', 'error'); return; }
+    try {
+      const r = await post('/api/supply-orders/' + Number(id) + '/invoice-lines/accept', { lines });
+      const parts = [];
+      if (r.updated) parts.push('обновлено строк: ' + r.updated);
+      if (r.added) parts.push('добавлено: ' + r.added);
+      if (r.skipped) parts.push('пропущено: ' + r.skipped);
+      root.showToast(parts.length ? ('Сопоставлено (' + parts.join(', ') + ')') : 'Изменений нет', 'success');
+      if (typeof root.loadSupplyOrderDetail === 'function') root.loadSupplyOrderDetail();
+      else reload();
+    } catch (e) { root.showToast(e.message, 'error'); }
   };
   root.scInvLinesAccept = async function (id) {
     const rows = Array.from(document.querySelectorAll('#sc-invlines-' + Number(id) + ' .sc-invline'));
