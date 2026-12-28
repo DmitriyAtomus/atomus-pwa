@@ -4812,7 +4812,7 @@ function renderStockRow(s) {
   let actions = '';
   if (stateCanManage) {
     actions += '<button class="btn-icon-warning" onclick="event.stopPropagation(); promptWriteOff(' + s.id + ', ' + s.stock_qty + ')" title="Списать">' +
-               '<i class="ti ti-trash"></i></button>';
+               '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-12"/><path d="M9 7V4h6v3"/></svg></button>';
   }
 
   // ЭТАП 21: чекбокс выбора для массовой печати наклеек
@@ -13276,26 +13276,70 @@ function openContractFromSupply(contractId) {
   selectSidebarItem('sales-contract-detail');
 }
 
-// ========== ЗАКАЗЫ (список) ==========
+// ========== ЗАКАЗЫ (список, v2.46.347) ==========
 
-// v2.45.x: поиск по заказам (сервер: поставщик/ИНН/№/номенклатура/примечание).
-// При непустом запросе ищем по ВСЕМ статусам, чтобы находило везде.
+const SUP_ORD_STAGE_QUERY = {
+  open:              'open',
+  draft:             'draft',
+  invoice_requested: 'invoice_requested,sent,awaiting_invoice',
+  approval_group:    'invoice_received,approval,to_pay',
+  paid_group:        'paid,shipping',
+  partial:           'partial',
+  done_group:        'received,closed,cancelled',
+  all:               '',
+};
+
+function _supOrdNormalizeTab(f) {
+  if (!f || f === 'open') return 'open';
+  if (f === 'draft') return 'draft';
+  if (f === 'invoice_requested' || f === 'sent' || f === 'awaiting_invoice') return 'invoice_requested';
+  if (f === 'approval_group' || f === 'invoice_received' || f === 'approval' || f === 'to_pay') return 'approval_group';
+  if (f === 'paid_group' || f === 'paid' || f === 'shipping') return 'paid_group';
+  if (f === 'partial') return 'partial';
+  if (f === 'done_group' || f === 'received' || f === 'closed' || f === 'cancelled') return 'done_group';
+  if (f === 'all') return 'open';
+  return 'open';
+}
+
+// Поиск по заказам (сервер: поставщик/ИНН/№/номенклатура/примечание).
 let _supOrdSearchTimer = null;
 function onSupplyOrdSearch(val) {
   state.supplyOrdSearch = (val || '').trim();
   if (_supOrdSearchTimer) clearTimeout(_supOrdSearchTimer);
-  _supOrdSearchTimer = setTimeout(() => { loadSupplyOrders(); }, 300);
+  _supOrdSearchTimer = setTimeout(() => { loadSupplyOrders(); }, 280);
 }
 
-// Фильтр по одному дню. Какая дата (оплаты/поставки/создания) — зависит от вкладки.
+// Фильтр по дате / периоду
 function _supOrdDateField(filter) {
-  if (filter === 'paid')     return { label: 'Дата оплаты',   card: 'paid_at' };
-  if (filter === 'received') return { label: 'Дата поставки', card: 'fulfilled_at' };
+  const tab = _supOrdNormalizeTab(filter);
+  if (tab === 'paid_group') return { label: 'Дата оплаты',   card: 'paid_at' };
+  if (tab === 'done_group') return { label: 'Дата поставки', card: 'fulfilled_at' };
   return { label: 'Дата создания', card: 'created_at' };
 }
 function _renderSupOrdDateLabel() {
   const el = document.getElementById('sup-ord-datelabel');
   if (el) el.textContent = _supOrdDateField(state.supplyOrdFilter || 'open').label;
+}
+function onSupplyOrdPeriod(val) {
+  state.supplyOrdPeriod = val || 'all';
+  const wrap = document.getElementById('sup-ord-date-wrap');
+  if (state.supplyOrdPeriod === 'date') {
+    if (wrap) wrap.style.display = 'inline-flex';
+    const inp = document.getElementById('sup-ord-date');
+    if (inp) inp.focus();
+  } else {
+    if (wrap) wrap.style.display = 'none';
+    if (state.supplyOrdDate) {
+      state.supplyOrdDate = '';
+      const inp = document.getElementById('sup-ord-date');
+      if (inp) inp.value = '';
+      const clr = document.getElementById('sup-ord-date-clear');
+      if (clr) clr.style.display = 'none';
+      loadSupplyOrders();
+      return;
+    }
+    renderSupplyOrders();
+  }
 }
 function onSupplyOrdDate(val) {
   state.supplyOrdDate = (val || '').trim();
@@ -13305,11 +13349,26 @@ function onSupplyOrdDate(val) {
 }
 function clearSupplyOrdDate() {
   state.supplyOrdDate = '';
+  state.supplyOrdPeriod = 'all';
   const inp = document.getElementById('sup-ord-date');
   if (inp) inp.value = '';
+  const sel = document.getElementById('sup-ord-period');
+  if (sel) sel.value = 'all';
+  const wrap = document.getElementById('sup-ord-date-wrap');
+  if (wrap) wrap.style.display = 'none';
   const clr = document.getElementById('sup-ord-date-clear');
   if (clr) clr.style.display = 'none';
   loadSupplyOrders();
+}
+function setSupplyOrdDest(destKey) {
+  state.supplyOrdDest = destKey || 'all';
+  renderSupplyOrders();
+}
+function cycleSupplyOrdSort() {
+  const order = ['newest', 'amount', 'supplier'];
+  const cur = state.supplyOrdSort || 'newest';
+  state.supplyOrdSort = order[(order.indexOf(cur) + 1) % order.length];
+  renderSupplyOrders();
 }
 
 async function loadSupplyOrders() {
@@ -13320,17 +13379,18 @@ async function loadSupplyOrders() {
     const params = new URLSearchParams();
     const search = (state.supplyOrdSearch || '').trim();
     const date = (state.supplyOrdDate || '').trim();
+    const tab = _supOrdNormalizeTab(state.supplyOrdFilter || 'open');
+    state.supplyOrdFilter = tab;
     if (search) {
       params.set('q', search);
-      params.set('status', 'all');   // поиск — по всем статусам
-    } else if (state.supplyOrdFilter !== 'all') {
-      params.set('status', state.supplyOrdFilter);
+      params.set('status', 'all');
+    } else {
+      const stQuery = SUP_ORD_STAGE_QUERY[tab];
+      if (stQuery) params.set('status', stQuery);
     }
     if (date) {
       params.set('date', date);
-      // Колонка даты (оплата/поставка/создание) — отдельным параметром, чтобы не
-      // конфликтовать со статусом (при поиске статус = all).
-      params.set('date_field', _supOrdDateField(state.supplyOrdFilter || 'open').card);
+      params.set('date_field', _supOrdDateField(tab).card);
     }
     const d = await apiGet('/api/supply-orders' + (params.toString() ? '?' + params.toString() : ''));
     cache.supplyOrders = d.orders || [];
@@ -13342,20 +13402,42 @@ async function loadSupplyOrders() {
   }
 }
 
-// v2.45.5: множественный выбор заказов для удаления одним действием.
 state.supplyOrdersSelected = state.supplyOrdersSelected || new Set();
 
-// v2.45.151: бейджи-счётчики на вкладках статусов заказов
+function _supOrdTabCount(counts, key) {
+  const c = counts || {};
+  if (key === 'open') return Number(c.open || 0);
+  if (key === 'draft') return Number(c.draft || 0);
+  if (key === 'invoice_requested') {
+    return Number(c.invoice_requested != null
+      ? c.invoice_requested
+      : ((c.sent || 0) + (c.awaiting_invoice || 0)));
+  }
+  if (key === 'approval_group') {
+    return Number(c.invoice_received || 0) + Number(c.approval || 0) + Number(c.to_pay || 0);
+  }
+  if (key === 'paid_group') {
+    return Number(c.paid || 0) + Number(c.shipping || 0);
+  }
+  if (key === 'partial') return Number(c.partial || 0);
+  if (key === 'done_group') {
+    return Number(c.received || 0) + Number(c.closed || 0) + Number(c.cancelled || 0);
+  }
+  return Number(c[key] || 0);
+}
+
 function _renderSupplyOrdTabCounts() {
   const counts = cache.supplyOrdersCounts || {};
   document.querySelectorAll('[data-sup-ord]').forEach(btn => {
     const key = btn.getAttribute('data-sup-ord');
-    const n = Number(counts[key] || 0);
+    const n = _supOrdTabCount(counts, key);
     let badge = btn.querySelector('.sup-ord-tab-count');
-    if (n > 0) {
+    // Для «Завершённые» не перегружаем счётчиком пока вкладка не активна
+    const show = key === 'done_group' ? (btn.classList.contains('active') && n > 0) : (n > 0 || key === 'open');
+    if (show) {
       if (!badge) {
         badge = document.createElement('span');
-        badge.className = 'sup-ord-tab-count';
+        badge.className = 'so-tab-n sup-ord-tab-count';
         btn.appendChild(badge);
       }
       badge.textContent = n;
@@ -13527,148 +13609,325 @@ async function entCardDelete(id, name) {
   loadCompanyCards();
 }
 
+function _supOrdDestInfo(o) {
+  const list = Array.isArray(o.dest_contract_numbers) ? o.dest_contract_numbers.filter(Boolean) : [];
+  const raw = (o.contract_number || list[0] || '').trim();
+  if (raw && o.dest_type !== 'stock') {
+    const shortCode = raw.split(/[\s/]/)[0];
+    const rest = raw.length > shortCode.length ? raw.slice(shortCode.length).replace(/^[\s·—-]+/, '') : '';
+    const extra = list.length > 1 ? (' +' + (list.length - 1)) : '';
+    return {
+      key: 'c:' + shortCode,
+      kind: 'contract',
+      code: shortCode,
+      sub: rest + extra,
+      label: rest ? (shortCode + ' ' + rest) : shortCode,
+    };
+  }
+  return { key: 'stock', kind: 'stock', code: 'Склад', sub: '', label: 'Склад' };
+}
+
+function _supOrdDestTone(code) {
+  let h = 0;
+  const s = String(code || '');
+  for (let i = 0; i < s.length; i++) h = ((h << 5) - h + s.charCodeAt(i)) | 0;
+  const tones = ['t-blue', 't-purple', 't-teal', 't-indigo'];
+  return tones[Math.abs(h) % tones.length];
+}
+
+function _supOrdShortPerson(name) {
+  const parts = String(name || '').trim().split(/\s+/).filter(Boolean);
+  if (parts.length <= 1) return parts[0] || '';
+  if (parts.length === 2) return parts[0] + ' ' + parts[1].charAt(0) + '.';
+  return parts[0] + ' ' + parts[1].charAt(0) + '.' + parts[2].charAt(0) + '.';
+}
+
+function _supOrdItemsPreview(o) {
+  const src = (Array.isArray(o.items) && o.items.length) ? o.items
+    : ((Array.isArray(o.invoice_items) && o.invoice_items.length) ? o.invoice_items : []);
+  if (src.length) {
+    return src.slice(0, 5).map(it => {
+      const nm = String(it.item_name || it.name || '').trim();
+      const q = Number(it.qty || it.ordered_qty || 0);
+      if (!nm) return '';
+      return q > 0 ? (nm + ' ×' + (Number.isInteger(q) ? q : q)) : nm;
+    }).filter(Boolean).join(', ');
+  }
+  if (o.purpose) return String(o.purpose);
+  if (o.comment) return String(o.comment);
+  return '';
+}
+
+function _supOrdStageMeta(o) {
+  const s = o.status || 'draft';
+  if (s === 'draft') return { cls: 'draft', label: 'Черновик' };
+  if (s === 'sent' || s === 'awaiting_invoice' || s === 'invoice_requested') return { cls: 'req', label: 'Запрос счёта' };
+  if (s === 'invoice_received') return { cls: 'appr', label: 'Счёт получен' };
+  if (s === 'approval') return { cls: 'appr', label: 'На согласовании' };
+  if (s === 'to_pay') return { cls: 'appr', label: 'На оплату' };
+  if (s === 'paid') return { cls: 'paid', label: o.paid_substage_label || 'Оплачен' };
+  if (s === 'shipping') return { cls: 'paid', label: 'Едет' };
+  if (s === 'partial') return { cls: 'part', label: 'Частично' };
+  if (s === 'received') return { cls: 'done', label: 'Получен' };
+  if (s === 'closed') return { cls: 'done', label: 'Закрыт' };
+  if (s === 'cancelled') return { cls: 'cancel', label: 'Отменён' };
+  return { cls: 'draft', label: o.status_label || s };
+}
+
+function _supOrdParseTs(ts) {
+  if (!ts) return 0;
+  const s = String(ts).slice(0, 19).replace(' ', 'T');
+  const d = new Date(s + (s.endsWith('Z') ? '' : 'Z'));
+  return isNaN(d.getTime()) ? 0 : d.getTime();
+}
+
+function _supOrdFilterByPeriod(list) {
+  const p = state.supplyOrdPeriod || 'all';
+  if (p === 'all' || p === 'date') return list;
+  const now = Date.now();
+  let cutoff = 0;
+  if (p === '7d') cutoff = now - 7 * 86400000;
+  else if (p === '30d') cutoff = now - 30 * 86400000;
+  else if (p === 'month') {
+    const d = new Date();
+    cutoff = new Date(d.getFullYear(), d.getMonth(), 1).getTime();
+  }
+  if (!cutoff) return list;
+  return list.filter(o => {
+    const t = _supOrdParseTs(_supOrdCardDate(o) || o.created_at);
+    return !t || t >= cutoff;
+  });
+}
+
+function _supOrdSortList(list) {
+  const mode = state.supplyOrdSort || 'newest';
+  const arr = list.slice();
+  if (mode === 'amount') {
+    arr.sort((a, b) => Number(b.total_amount || b.invoice_total || 0) - Number(a.total_amount || a.invoice_total || 0));
+  } else if (mode === 'supplier') {
+    arr.sort((a, b) => String(a.supplier_name || '').localeCompare(String(b.supplier_name || ''), 'ru'));
+  } else {
+    arr.sort((a, b) => (_supOrdParseTs(b.created_at) - _supOrdParseTs(a.created_at)) || (Number(b.id) - Number(a.id)));
+  }
+  return arr;
+}
+
+function _renderSupplyOrdDestChips(rawList) {
+  const box = document.getElementById('sup-ord-dest-chips');
+  if (!box) return;
+  const counts = {};
+  const meta = {};
+  let stockCount = 0;
+  (rawList || []).forEach(o => {
+    const d = _supOrdDestInfo(o);
+    if (d.kind === 'stock') stockCount++;
+    else {
+      counts[d.key] = (counts[d.key] || 0) + 1;
+      if (!meta[d.key]) meta[d.key] = d;
+    }
+  });
+  const active = state.supplyOrdDest || 'all';
+  const contracts = Object.keys(counts).sort((a, b) => counts[b] - counts[a]).slice(0, 6);
+  // Если выбранного договора уже нет в текущем списке — сбрасываем на 'all'
+  const validKeys = new Set(['all', 'stock'].concat(contracts));
+  if (!validKeys.has(active)) state.supplyOrdDest = 'all';
+  const cur = state.supplyOrdDest || 'all';
+
+  let html = '<button type="button" class="so-chip' + (cur === 'all' ? ' on' : '') + '" data-so-dest="all" onclick="setSupplyOrdDest(\'all\')">Все</button>';
+  contracts.forEach(k => {
+    const d = meta[k];
+    html += '<button type="button" class="so-chip' + (cur === k ? ' on' : '') + '" data-so-dest="' + escapeHtml(k) + '" onclick="setSupplyOrdDest(\'' + escapeHtml(k).replace(/'/g, '') + '\')">' +
+      escapeHtml(d.label) + '</button>';
+  });
+  if (stockCount > 0 || cur === 'stock') {
+    html += '<button type="button" class="so-chip' + (cur === 'stock' ? ' on' : '') + '" data-so-dest="stock" onclick="setSupplyOrdDest(\'stock\')">Склад</button>';
+  }
+  box.innerHTML = html;
+}
+
+function _renderSupplyOrdSummaryPill(list) {
+  const mainEl = document.getElementById('sup-ord-summary-main');
+  const subEl = document.getElementById('sup-ord-summary-sub');
+  const cntEl = document.getElementById('sup-ord-counter');
+  const tab = _supOrdNormalizeTab(state.supplyOrdFilter || 'open');
+  const totalCount = list.length;
+  if (cntEl) cntEl.textContent = totalCount;
+  if (!mainEl) return;
+
+  const suffix = tab === 'done_group' ? 'завершено' : 'в работе';
+  const showMoney = (typeof canSeeMoney === 'function') ? canSeeMoney() : true;
+  let sum = 0, noSum = 0;
+  list.forEach(o => {
+    const t = Number(o.total_amount || o.invoice_total || 0);
+    if (t > 0) sum += t; else noSum++;
+  });
+  if (showMoney && sum > 0) {
+    mainEl.textContent = totalCount + ' ' + suffix + ' · ' + Math.round(sum).toLocaleString('ru-RU') + ' ₽';
+    if (subEl) subEl.textContent = noSum > 0 ? ('ещё ' + noSum + ' без суммы') : '';
+  } else {
+    mainEl.textContent = totalCount + ' ' + suffix;
+    if (subEl) subEl.textContent = (showMoney && noSum > 0 && totalCount > 0) ? (noSum + ' без суммы') : '';
+  }
+}
+
 function renderSupplyOrders() {
   const container = document.getElementById('sup-ord-list');
-  const list = cache.supplyOrders || [];
-  if (typeof _renderSupplyOrdDesc === 'function') _renderSupplyOrdDesc();  // v2.45.615: пояснение к разделу
-  document.getElementById('sup-ord-counter').textContent = list.length;
-  // Подчистим выбранные id, которых уже нет в текущем списке
+  if (!container) return;
+  const rawList = cache.supplyOrders || [];
+  if (typeof _renderSupplyOrdDesc === 'function') _renderSupplyOrdDesc();
+  _renderSupplyOrdDestChips(rawList);
+
+  // Фильтры назначения и периода + сортировка
+  const destFilter = state.supplyOrdDest || 'all';
+  let list = _supOrdFilterByPeriod(rawList);
+  if (destFilter !== 'all') {
+    list = list.filter(o => _supOrdDestInfo(o).key === destFilter);
+  }
+  list = _supOrdSortList(list);
+
+  _renderSupplyOrdSummaryPill(list);
+
   const visibleIds = new Set(list.map(o => o.id));
   Array.from(state.supplyOrdersSelected).forEach(id => {
     if (!visibleIds.has(id)) state.supplyOrdersSelected.delete(id);
   });
 
+  // Обновим индикатор «N отмечено» в панели инструментов
+  const selCount = state.supplyOrdersSelected.size;
+  const selTxt = document.getElementById('sup-ord-sel-text');
+  const selCb = document.getElementById('sup-ord-sel-ind-cb');
+  const selInd = document.getElementById('sup-ord-sel-ind');
+  if (selTxt) selTxt.textContent = selCount + ' отмечено';
+  if (selCb) selCb.checked = list.length > 0 && selCount === list.length;
+  if (selInd) selInd.classList.toggle('on', selCount > 0);
+
   if (!list.length) {
-    container.innerHTML = '<div class="empty-block"><i class="ti ti-file-invoice"></i>Под этот фильтр заказов нет</div>';
+    container.innerHTML = '<div class="so-card"><div class="empty-block"><i class="ti ti-file-invoice"></i>Под этот фильтр заказов нет</div></div>';
     _renderSupplyOrdersActionBar();
     return;
   }
-  const canDelete = canManageSupply();
 
-  let html = '';
-  // v2.45.660: сводка по текущему фильтру — сколько заказов и на какую сумму
-  // (директору/бухгалтеру): «Оплачены 43 · Σ 1 234 567 ₽». Заказы без суммы
-  // считаем отдельно, чтобы Σ не выглядела полной, если по части сумм нет.
-  if (typeof canSeeMoney === 'function' && canSeeMoney()) {
-    let sum = 0, noSum = 0;
-    list.forEach(o => {
-      const t = Number(o.total_amount || o.invoice_total || 0);
-      if (t > 0) sum += t; else noSum++;
-    });
-    if (sum > 0) {
-      html += '<div class="sup-ord-sumbar">' +
-        '<i class="ti ti-sum"></i>' +
-        '<span>' + list.length + ' ' + _plural(list.length, ['заказ', 'заказа', 'заказов']) +
-          ' на сумму <b>' + Math.round(sum).toLocaleString('ru-RU') + ' ₽</b></span>' +
-        (noSum > 0 ? '<span class="nosum">· ещё ' + noSum + ' без суммы</span>' : '') +
-      '</div>';
-    }
-  }
-  // Шапка-выделить-всё
-  if (canDelete) {
-    const allChecked = list.length > 0 && state.supplyOrdersSelected.size === list.length;
-    html += '<div class="sup-ord-head">' +
-      '<label class="sup-check-wrap" title="Выделить все" onclick="event.stopPropagation();">' +
-        '<input type="checkbox" id="sup-ord-check-all" ' + (allChecked ? 'checked' : '') +
-          ' onchange="toggleAllSupplyOrders(this.checked)">' +
-        '<span class="sup-check-box"></span>' +
-      '</label>' +
-      '<span class="sup-ord-head-hint">Отметь заказы — кнопка «Удалить выбранные» появится снизу</span>' +
-    '</div>';
-  }
+  const canDelete = (typeof canManageSupply === 'function') ? canManageSupply() : false;
+  const showMoney = (typeof canSeeMoney === 'function') ? canSeeMoney() : true;
+  const allChecked = list.length > 0 && selCount === list.length;
 
+  let html = '<div class="so-card">';
+  html += '<div class="so-thead so-grid">' +
+    '<label class="so-cb-wrap" onclick="event.stopPropagation();"><input type="checkbox" id="sup-ord-check-all" ' + (allChecked ? 'checked' : '') + ' onchange="toggleAllSupplyOrders(this.checked)" aria-label="Выбрать все заказы"></label>' +
+    '<span>Заказ / дата</span>' +
+    '<span>Поставщик и состав</span>' +
+    '<span>Куда</span>' +
+    '<span>Статус и срок</span>' +
+    '<span class="r">Сумма</span>' +
+    '<span class="r">Действия</span>' +
+  '</div>';
+
+  html += '<div class="so-rows">';
   list.forEach(o => {
-    // v2.45.607: у заказов «на оплату» позиций часто нет (total_amount=0),
-    // но сумма к оплате есть в распознанном счёте → берём invoice_total как фолбэк.
-    const totalNum = o.total_amount || o.invoice_total || 0;
-    const total = totalNum ? Math.round(totalNum).toLocaleString('ru-RU') + ' ₽' : '';
-    const label = o.order_label || ('#' + o.id);
+    const totalNum = Number(o.total_amount || o.invoice_total || 0);
+    const total = (showMoney && totalNum > 0) ? (Math.round(totalNum).toLocaleString('ru-RU') + ' ₽') : '';
+    const label = o.order_label || ('ORD-' + o.id);
+    const dateStr = _supOrdDate(_supOrdCardDate(o) || o.created_at);
+    const stage = _supOrdStageMeta(o);
+    const dest = _supOrdDestInfo(o);
+    const isSel = state.supplyOrdersSelected.has(o.id);
     const hasNew = !!o.has_new_invoice;
     const hasInvoice = !!o.invoice_file_key;
-    const isSel = state.supplyOrdersSelected.has(o.id);
-    const entColor = _entityBorderColor(o.invoice_payer_tag);
-    const dupO = supOrdDup(o);   // v2.45.986: похоже на повтор — видно из списка
-    let rowStyle = '';
-    if (isSel) {
-      rowStyle = 'style="border-color:#2563EB;background:rgba(37,99,235,0.05);"';
-    } else if (hasNew) {
-      rowStyle = 'style="border-left:4px solid #2563EB;background:linear-gradient(90deg,rgba(37,99,235,0.06),transparent 50%);"';
-    } else if (entColor) {
-      rowStyle = 'style="border-left:4px solid ' + entColor + ';"';
-    }
-    // v2.45.738: «НОВЫЙ СЧЁТ» — громко (событие), «счёт привязан» — тихой
-    // иконкой: это норма для 90% строк, незачем кричать индиго-пилюлей
-    const newPill = hasNew
-      ? '<span class="sup-status-pill" style="background:linear-gradient(135deg,#2563EB,#7C3AED);color:#fff;font-weight:600;">📄 НОВЫЙ СЧЁТ</span>'
-      : (hasInvoice
-          ? '<span class="sup-inv-ok" title="Счёт привязан к заказу"><i class="ti ti-file-check"></i></span>'
-          : '');
+    const isEdo = o.sender_channel === 'edo' || /эдо/i.test(String(o.invoice_filename || ''));
+    const dupO = (typeof supOrdDup === 'function') ? supOrdDup(o) : false;
+    const itemsCount = Number(o.items_count || ((o.invoice_items && o.invoice_items.length) || 0));
+    const preview = _supOrdItemsPreview(o);
+    const shortAuthor = o.created_by_name ? _supOrdShortPerson(o.created_by_name) : '';
 
-    // v2.45.616: у заказов «на оплату» своих строк нет (items_count=0), но есть
-    // распознанные позиции счёта → показываем их количество как фолбэк.
-    const itemsCount = o.items_count || ((o.invoice_items && o.invoice_items.length) || 0);
-    const itemsWord = (typeof _plural === 'function') ? _plural(itemsCount, ['позиция', 'позиции', 'позиций']) : 'позиций';
-    html += '<div class="sup-row sup-ord-card' + (dupO ? ' is-dup' : '') + '" ' + rowStyle +
-      ' onclick="openSupplyOrder(' + o.id + ')">';
-    if (canDelete) {
-      html += '<label class="sup-check-wrap" onclick="event.stopPropagation();">' +
-        '<input type="checkbox" ' + (isSel ? 'checked' : '') +
-          ' onchange="toggleSupplyOrderSelected(' + o.id + ', this.checked)">' +
-        '<span class="sup-check-box"></span>' +
-      '</label>';
+    // Строка метаданных под статусом
+    const metaParts = [];
+    if (hasInvoice) metaParts.push('<span class="so-ico pdf">PDF</span>');
+    if (isEdo) metaParts.push('<span class="so-ico edo">ЭДО</span>');
+    const metaTexts = [];
+    if (o.invoice_number) metaTexts.push('счёт №' + o.invoice_number);
+    if (o.invoice_delivery_term) metaTexts.push(o.invoice_delivery_term);
+    else if (o.expected_date) metaTexts.push('до ' + _supOrdDate(o.expected_date));
+    else if (o.ext_status) metaTexts.push(o.ext_status);
+    else if (stage.cls === 'req' && dateStr) metaTexts.push('запрос ' + dateStr);
+    else if (stage.cls === 'draft' && o.comment) metaTexts.push(String(o.comment).slice(0, 32));
+    if (metaTexts.length) metaParts.push('<span>' + escapeHtml(metaTexts.join(' · ')) + '</span>');
+
+    // Контекстная кнопка действия по стадии
+    let actBtn = '';
+    if (stage.cls === 'draft') {
+      actBtn = '<button type="button" class="so-act primary" onclick="event.stopPropagation();sendSupplyOrderByEmail(' + o.id + ')">Отправить</button>';
+    } else if (stage.cls === 'req') {
+      actBtn = '<button type="button" class="so-act" onclick="event.stopPropagation();openSupplyOrder(' + o.id + ')">Загрузить счёт</button>';
+    } else if (stage.cls === 'appr') {
+      actBtn = '<button type="button" class="so-act" onclick="event.stopPropagation();openSupplyOrder(' + o.id + ')">Открыть счёт</button>';
+    } else if (stage.cls === 'paid' || stage.cls === 'part') {
+      const fn = (itemsCount > 0 && typeof openReceiveOrder === 'function') ? 'openReceiveOrder' : 'openSupplyOrder';
+      actBtn = '<button type="button" class="so-act green" onclick="event.stopPropagation();' + fn + '(' + o.id + ')">Приёмка УПД</button>';
+    } else {
+      actBtn = '<button type="button" class="so-act" onclick="event.stopPropagation();openSupplyOrder(' + o.id + ')">Открыть</button>';
     }
-    html += '<div class="sup-row-icon"><i class="ti ti-file-invoice"></i></div>' +
-      '<div class="sup-row-body">' +
-        // v2.45.738: заголовок несёт главное — номер, поставщик, СУММА справа
-        '<div class="sup-row-title">' +
-          '<span class="sup-ord-label">' + escapeHtml(label) + '</span>' +
-          '<span class="sup-ord-supplier">' + escapeHtml(o.supplier_name || '—') + '</span>' +
-          (total ? '<span class="sup-ord-total">' + total + '</span>' : '') +
+
+    // Вторичная иконка: для черновика — корзина (удалить), иначе — переписка/комментарий
+    let secBtn = '';
+    if (stage.cls === 'draft' && canDelete) {
+      secBtn = '<button type="button" class="so-iconbtn danger" title="Удалить черновик" onclick="event.stopPropagation();deleteSupplyOrder(' + o.id + ',\'' + escapeHtml(label).replace(/'/g, '') + '\')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-12"/><path d="M9 7V4h6v3"/></svg></button>';
+    } else {
+      secBtn = '<button type="button" class="so-iconbtn" title="Переписка и комментарии" onclick="event.stopPropagation();openOrderThread(' + o.id + ')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 6h14v10H9l-4 3V6z"/></svg></button>';
+    }
+
+    const rowCls = 'so-row so-grid st-' + stage.cls + (isSel ? ' sel' : '') + (dupO ? ' is-dup' : '') + (hasNew ? ' has-new' : '');
+    html += '<div class="' + rowCls + '" data-order-id="' + o.id + '" onclick="openSupplyOrder(' + o.id + ')">' +
+      '<label class="so-cb-wrap" onclick="event.stopPropagation();"><input type="checkbox" ' + (isSel ? 'checked' : '') + ' onchange="toggleSupplyOrderSelected(' + o.id + ', this.checked)" aria-label="Выбрать ' + escapeHtml(label) + '"></label>' +
+      '<div class="so-col-ord"><div class="so-ord">' + escapeHtml(label) + '</div><div class="so-dt">' + escapeHtml(dateStr || '—') + '</div></div>' +
+      '<div class="so-col-sup">' +
+        '<div class="so-sup">' +
+          '<span class="so-sup-name">' + escapeHtml(o.supplier_name || 'Поставщик не указан') + '</span>' +
+          (shortAuthor ? '<span class="so-pos"> · ' + escapeHtml(shortAuthor) + '</span>' : '') +
+          (itemsCount ? '<span class="so-pos"> · ' + itemsCount + ' поз.</span>' : '') +
+          (hasNew ? '<span class="so-mini-new">Новый счёт</span>' : '') +
+          (dupO ? '<span class="so-mini-dup">Дубль</span>' : '') +
         '</div>' +
-        '<div class="sup-row-meta">' +
-          // статус и дата — одной пилюлей: «ОПЛАЧЕН · 08.07». Дата зависит от вкладки:
-          // Оплачены→оплата, Получены→поставка, иначе→создание (fallback на оплату).
-          '<span class="sup-status-pill ord-' + o.status + '">' + escapeHtml(o.status_label) +
-            (_supOrdCardDate(o) ? ' · ' + _supOrdDate(_supOrdCardDate(o)) : '') + '</span>' +
-          dupOrderPill(o) +
-          newPill +
-          payerEntityPill({ tag: o.invoice_payer_tag, short_name: o.invoice_payer_name }, false) +
-          (itemsCount ? '<span class="sup-ord-meta-num"><i class="ti ti-list"></i>' + itemsCount + ' ' + itemsWord + '</span>' : '') +
-          (o.expected_date ? '<span class="sup-ord-meta-num"><i class="ti ti-calendar"></i>' + escapeHtml(o.expected_date) + '</span>' : '') +
-          // v2.45.665: внешний статус поставки (Всеинструменты) — «что идёт»
-          (o.ext_status ? '<span class="sup-status-pill" style="background:#E7EEFB;color:#3257B0;font-weight:600;"><i class="ti ti-truck-delivery"></i> ' + escapeHtml(o.ext_status) + '</span>' : '') +
-          // v2.45.773: назначение счёта («Реклама», «Инструмент»…) — видно из списка
-          (o.purpose ? '<span class="sup-status-pill" style="background:#FEF3C7;color:#92400E;font-weight:700;" title="Назначение счёта"><i class="ti ti-tag"></i> ' + escapeHtml(o.purpose) + '</span>' : '') +
-          // v2.45.699: кто оформил — тихо, в конце строки
-          (o.created_by_name
-            ? '<span class="sup-ord-who" title="Кто оформил заказ"><span class="sup-ord-who-ava">' +
-                escapeHtml((typeof getInitials === 'function') ? getInitials(o.created_by_name) : o.created_by_name.slice(0, 2)) +
-              '</span>' + escapeHtml(o.created_by_name) + '</span>'
-            : '') +
-        '</div>' +
+        (preview ? '<div class="so-comp" title="' + escapeHtml(preview) + '">' + escapeHtml(preview) + '</div>' : '') +
       '</div>' +
-      (canDelete
-        ? '<button class="sup-row-delete" title="Удалить заказ" onclick="event.stopPropagation();deleteSupplyOrder(' + o.id + ',\'' + escapeHtml(label) + '\')"><i class="ti ti-trash"></i></button>'
-        : '') +
+      '<div class="so-col-dest">' +
+        (dest.kind === 'stock'
+          ? '<span class="so-dest stock">Склад</span>'
+          : '<span class="so-dest ' + _supOrdDestTone(dest.code) + '" title="' + escapeHtml(dest.label) + '">' + escapeHtml(dest.code) + (dest.sub ? ' <small>' + escapeHtml(dest.sub) + '</small>' : '') + '</span>') +
+      '</div>' +
+      '<div class="so-col-st">' +
+        '<span class="so-badge ' + stage.cls + '">' + escapeHtml(stage.label) + '</span>' +
+        (metaParts.length ? '<div class="so-st-meta">' + metaParts.join('') + '</div>' : '') +
+      '</div>' +
+      '<div class="so-sum' + (total ? '' : ' none') + '">' + (total || '—') + '</div>' +
+      '<div class="so-acts">' + actBtn + secBtn + '</div>' +
     '</div>';
   });
+  html += '</div>';
+
+  const sortLabels = { newest: 'сначала новые', amount: 'по сумме', supplier: 'по поставщику' };
+  const sortLbl = sortLabels[state.supplyOrdSort || 'newest'] || 'сначала новые';
+  const totalInWork = Number((cache.supplyOrdersCounts || {}).open || rawList.length);
+  html += '<div class="so-tfoot">' +
+    '<span>Показано ' + list.length + ' из ' + Math.max(list.length, rawList.length) + ' заказов' + (state.supplyOrdFilter === 'open' ? ' в работе' : '') +
+      (totalInWork > rawList.length && state.supplyOrdFilter === 'open' ? ' (всего ' + totalInWork + ')' : '') + '</span>' +
+    '<button type="button" class="so-sort-btn" onclick="cycleSupplyOrdSort()">Сортировка: ' + sortLbl + '</button>' +
+  '</div>';
+  html += '</div>';
+
   container.innerHTML = html;
   _renderSupplyOrdersActionBar();
 }
 
-// Какую дату показать на карточке — по активной вкладке (оплата/поставка/создание),
-// с fallback на дату оплаты для оплаченных заказов вне соответствующей вкладки.
 function _supOrdCardDate(o) {
   const field = _supOrdDateField(state.supplyOrdFilter || 'open').card;
-  return o[field] || (o.status === 'paid' ? o.paid_at : '');
+  return o[field] || (o.status === 'paid' ? o.paid_at : '') || o.created_at;
 }
 
-// v2.45.737: дата события заказа (UTC из базы → местное, ДД.ММ)
 function _supOrdDate(ts) {
   const s = String(ts || '').slice(0, 19).replace(' ', 'T');
   if (!s) return '';
   try {
-    const d = new Date(s + 'Z');   // в базе UTC
+    const d = new Date(s + (s.endsWith('Z') ? '' : 'Z'));
     if (isNaN(d.getTime())) return String(ts).slice(8, 10) + '.' + String(ts).slice(5, 7);
     const p = n => String(n).padStart(2, '0');
     return p(d.getDate()) + '.' + p(d.getMonth() + 1);
@@ -13679,12 +13938,14 @@ function toggleSupplyOrderSelected(id, checked) {
   if (checked) state.supplyOrdersSelected.add(id);
   else state.supplyOrdersSelected.delete(id);
   _renderSupplyOrdersActionBar();
-  // Подсветить/снять подсветку строки
   renderSupplyOrders();
 }
 
 function toggleAllSupplyOrders(checked) {
-  const list = cache.supplyOrders || [];
+  const rawList = cache.supplyOrders || [];
+  const destFilter = state.supplyOrdDest || 'all';
+  let list = _supOrdFilterByPeriod(rawList);
+  if (destFilter !== 'all') list = list.filter(o => _supOrdDestInfo(o).key === destFilter);
   if (checked) {
     list.forEach(o => state.supplyOrdersSelected.add(o.id));
   } else {
@@ -13724,7 +13985,6 @@ async function bulkDeleteSupplyOrders() {
   const ids = Array.from(state.supplyOrdersSelected);
   if (!ids.length) return;
   if (!confirm('Удалить выбранные заказы (' + ids.length + ')?\n\nЗаказы будут скрыты из списков. Привязанные счета и история переписки сохранятся. Позиции договоров вернутся в «К заказу».')) return;
-  // v2.45.258: удаление — под пароль
   if (typeof _satPromptPassword === 'function') {
     const ok = await _satPromptPassword();
     if (!ok) return;
@@ -13757,7 +14017,6 @@ async function bulkDeleteSupplyOrders() {
 
 async function deleteSupplyOrder(orderId, label) {
   if (!confirm('Удалить заказ ' + label + '?\n\nЗаказ будет скрыт из списков. Привязанные счета и история переписки сохранятся. Позиции договоров по этому заказу вернутся в «К заказу».')) return;
-  // v2.45.258: удаление заказа — под пароль (тот же, что вход в CRM)
   if (typeof _satPromptPassword === 'function') {
     const ok = await _satPromptPassword();
     if (!ok) return;
@@ -13785,35 +14044,17 @@ async function deleteSupplyOrder(orderId, label) {
   }
 }
 
-// v2.45.615: пояснение к каждому статусу-разделу заказов поставщикам —
-// что это за раздел и почему заказ сюда попал. Один источник и для строки-описания
-// под фильтрами, и для всплывающих подсказок (title) на самих чипах.
 const SUP_ORD_DESC = {
-  open:             'В работе — активные заказы в процессе: черновики, отправленные, ждущие счёт, оплату или поставку. Без оплаченных и полностью полученных.',
-  draft:            'Черновик — заказ создан, но ещё не отправлен поставщику. Дополняете позициями и отправляете.',
-  sent:             'Запрошен счёт — заказ ушёл поставщику, ждём счёт на оплату.',
-  awaiting_invoice: 'Запрошен счёт — заказ ушёл поставщику, ждём счёт на оплату.',
-  invoice_requested: 'Запрошен счёт — заказ ушёл поставщику, ждём счёт. Дольше 2 рабочих дней — попадёт в «Зависли».',
-  invoice_received: 'Счёт получен — проверьте поставщика, сумму и назначение позиций и отправьте на оплату.',
-  to_pay:           'К оплате — счёт привязан и готов к оплате: очередь бухгалтеру. Тот же список открывает раздел «На оплату» слева.',
-  paid:             'Оплачены — счёт оплачен, ждём поставку от поставщика.',
-  shipping:         'Едет — оплачено, поставщик назвал дату поставки.',
-  partial:          'Частично — пришла часть позиций заказа, ждём остаток.',
-  received:         'Получены — заказ полностью поставлен и оприходован на склад.',
-  closed:           'Закрыты — услуги после оплаты и заказы, у которых всё выдано по назначению.',
-  cancelled:        'Отменены — с причиной отмены.',
-  all:              'Все — все заказы поставщикам, в любом статусе.',
+  open:              'Все заказы в работе: черновики, запросы счёта, на согласовании, оплаченные и пришедшие частично.',
+  draft:             'Черновики — созданы, но ещё не отправлены поставщику.',
+  invoice_requested: 'Ждём счёт — заказ отправлен поставщику, ожидаем счёт на оплату.',
+  approval_group:    'На согласовании — счёт получен и проходит проверку или ожидает оплаты.',
+  paid_group:        'Оплачено — счёт оплачен, ждём доставку от поставщика.',
+  partial:           'Пришло частично — часть позиций получена, ждём остаток.',
+  done_group:        'Завершённые — полностью полученные, закрытые и отменённые заказы.',
 };
 
 function _renderSupplyOrdDesc() {
-  const f = state.supplyOrdFilter || 'open';
-  const text = SUP_ORD_DESC[f] || '';
-  const el = document.getElementById('sup-ord-desc');
-  if (el) {
-    el.innerHTML = text ? '<i class="ti ti-info-circle"></i> ' + escapeHtml(text) : '';
-    el.style.display = text ? '' : 'none';
-  }
-  // Всплывающая подсказка на каждом чипе-статусе
   document.querySelectorAll('[data-sup-ord]').forEach(b => {
     const d = SUP_ORD_DESC[b.dataset.supOrd];
     if (d) b.title = d;
@@ -13821,14 +14062,15 @@ function _renderSupplyOrdDesc() {
 }
 
 function setSupplyOrdFilter(f) {
-  state.supplyOrdFilter = f;
-  // клик по статусу сбрасывает активный поиск (иначе список остаётся отфильтрован поиском)
+  const tab = _supOrdNormalizeTab(f);
+  state.supplyOrdFilter = tab;
   state.supplyOrdSearch = '';
+  state.supplyOrdDest = 'all';
   const _si = document.getElementById('sup-ord-search');
   if (_si) _si.value = '';
-  document.querySelectorAll('[data-sup-ord]').forEach(b => b.classList.toggle('active', b.dataset.supOrd === f));
+  document.querySelectorAll('[data-sup-ord]').forEach(b => b.classList.toggle('active', b.dataset.supOrd === tab));
   _renderSupplyOrdDesc();
-  _renderSupOrdDateLabel();   // подпись даты зависит от вкладки (оплата/поставка/создание)
+  _renderSupOrdDateLabel();
   loadSupplyOrders();
 }
 
@@ -19069,6 +19311,7 @@ const HELP_FAQ = [
 // Changelog — что нового, от свежего к старому
 // ВАЖНО: ПРИ КАЖДОМ РЕЛИЗЕ Atom CRM добавлять новую запись сюда — первой в массиве!
 const HELP_CHANGELOG = [
+  {version:'v2.46.347',date:'28.12.2026',title:'Снабжение: компактный редизайн УТМ и экрана «Заказы»',features:['Блок «УТМ · корпуса целыми комплектами» переведён на компактную 2-строчную сетку без горизонтального обрезания на 1280px: название + код/сталь/склад, верхняя панель сводного заказа одной стали, раскрываемый состав с переключателем «Целый комплект / Только недостающее».','Экран «Снабжение → Заказы» обновлён: единая компактная шапка со сводкой суммы, вкладки стадий с живыми счётчиками, быстрые чипы договоров и Склада, фильтр периода и таблица с контекстными кнопками действий по стадии.']},
   {version:'v2.46.346',date:'28.12.2026',title:'УТМ: автоматический заказ корпусов целыми комплектами и авторезерв по УПД',features:['В «Что закупить → По поставщикам» (карточка УТМ) и в разделе «Ещё → УТМ · корпуса» гибочные детали сгруппированы в целые комплекты корпусов по связке (корпус + марка стали + договор/Склад) с раскрываемым составом и переключением режима «целый комплект / только недостающие».','Кнопка «Оформить» / «Сформировать заказ в УТМ» открывает штатную форму «Изготовление корпусов» с предзаполненными комплектами, маркой стали, поставщиком УТМ и назначением; поддерживается сводный заказ из нескольких комплектов (в т.ч. разных сталей и договоров) со штатной нумерацией З-NNN и архивом DXF/PDF/Ведомость.','При проведении УПД по заказу УТМ детали договорных комплектов автоматически встают в резерв под договор и закрывают потребность в «Что закупить», а складские комплекты («Склад») оприходуются на свободный остаток.']},
   {version:'v2.46.345',date:'28.12.2026',title:'БИС: в пикере только On/Off, прайсы нескольких марок',features:['В окне «Выбрать из прайса» в карточке БИС остались только классические и полупромышленные On/Off — инверторные модели больше не показываются, вкладок типа системы нет.','Исправлено определение On/Off у XIGMA: подпись «ИНВЕРТОРНЫЕ СЕРИИ» в шапке листа помечала инвертором все модели. Теперь инвертор определяется по префиксу: XGI-, MDI-, RCI- — инвертор, XG-, MD-, RC- — On/Off. Прайс MITSUDAI 2026 теперь читается (в нём столбцы «Артикул» и «Модель» поменяны местами).','Можно выбрать сразу несколько файлов прайса (.xlsx). Каждый файл обновляет только свою марку: загрузка XIGMA не стирает MITSUDAI и ROYAL CLIMA. Рядом с кнопкой загрузки показаны загруженные марки: «XIGMA · 21 мод. (дата)».','В окне выбора — единый список On/Off всех загруженных марок по нужному BTU, от самой дешёвой цены. Марка видна в отдельной колонке, сверху кнопки «Все», «Xigma», «Mitsudai», «Royal Clima». Поиск и ручной ввод модели работают как раньше.']},
   {version:'v2.46.344',date:'28.12.2026',title:'БИС: сплит-система из прайса, единое письмо и разделение УПД',features:['В «Что закупить → По поставщикам» в карточке БИС появилась загрузка прайса (.xlsx). Для «Наружный блок 7…60» нажмите «Выбрать из прайса»: список уже отфильтрован по типоразмеру, сначала дешевле. Модель можно ввести и вручную.','Выбранная модель с НС-кодом попадает в единый заказ и письмо вместе с вентиляцией. В составе изделия остаётся общий «Наружный блок N», закупка по договору закрывается как обычно.','При приёмке УПД наружный блок приходит на общую карточку и закрывает заказ, внутренний — на склад внутренних блоков.']},

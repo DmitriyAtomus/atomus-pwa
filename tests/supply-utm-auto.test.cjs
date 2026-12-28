@@ -1,4 +1,4 @@
-// v2.46.346: «Что закупить → УТМ» — группировка комплектов, раскрытие состава, режим комплекта, сводный заказ.
+// v2.46.347: «Что закупить → УТМ» — группировка комплектов, раскрытие состава, режим комплекта, сводный заказ.
 'use strict';
 
 const test = require('node:test');
@@ -101,16 +101,19 @@ test('utmTable рендерит комплекты с маркой стали, �
   u.st.utm.open['utm:10:aisi304:28'] = true;
   const html = u.utmTable({ id: 152, name: 'УТМ', rows: [] }, SAMPLE_KITS);
   assert.match(html, /УТМ · корпуса целыми комплектами/);
-  assert.match(html, /Корпус AG-10.000.000СБ/);
+  assert.match(html, /AG-10\.000\.000СБ/);
+  assert.match(html, /utm-name/);
   assert.match(html, /utm-steel aisi">AISI 304/);
   assert.match(html, /utm-steel black">Черная сталь/);
   assert.match(html, /28АГ Заказчик-А/);
   assert.match(html, /Склад/);
-  assert.match(html, /Часть деталей есть на складе/);
+  assert.match(html, /Есть на складе/);
   assert.match(html, /DXF ✓/);
   assert.match(html, /PDF ✓/);
   // Раскрытый состав комплекта
-  assert.match(html, /utm-parts-table/);
+  assert.match(html, /utm-parts/);
+  assert.match(html, /Целый комплект/);
+  assert.match(html, /Только недостающее/);
   assert.match(html, /AG-10.001.001/);
   assert.match(html, /Панель боковая/);
   assert.match(html, /6&nbsp;дет./);
@@ -133,14 +136,31 @@ test('переключение режима full / missing меняет коли
   assert.match(html, /5&nbsp;дет./);
 });
 
-test('выбор нескольких комплектов формирует сводный footer и payload', () => {
+test('выбор нескольких комплектов формирует верхнюю панель сводного заказа и проверяет марку стали', () => {
   const u = loadWtb(SAMPLE_KITS);
+  // 1) Смешанные стали (AISI 304 + Черная сталь) -> предупреждение и disabled
   u.st.utm.sel['utm:10:aisi304:28'] = 1;
   u.st.utm.sel['utm:6:black:stock'] = 1;
+  const warnBar = u.utmBulkBarHtml(SAMPLE_KITS);
+  assert.match(warnBar, /utm-bulkbar warn/);
+  assert.match(warnBar, /разные стали/);
+  assert.match(warnBar, /disabled/);
   const foot = u.utmFootHtml(SAMPLE_KITS);
   assert.match(foot, /2 комплекта/);
-  assert.match(foot, /7 корпусов/);
-  assert.ok(foot.includes('Сформировать заказ в УТМ (2 →)'));
+  assert.match(foot, /всего 7&nbsp;компл./);
+
+  // 2) Одна сталь (2 комплекта AISI 304) -> активная кнопка сводного заказа
+  const sameSteelKits = [
+    SAMPLE_KITS[0],
+    Object.assign({}, SAMPLE_KITS[1], { kit_key: 'utm:16:aisi304:28', steel: 'AISI 304', kits_count: 1 }),
+  ];
+  u.st.utm.sel = { 'utm:10:aisi304:28': 1, 'utm:16:aisi304:28': 1 };
+  const okBar = u.utmBulkBarHtml(sameSteelKits);
+  assert.ok(!okBar.includes('warn'));
+  assert.match(okBar, /Одна сталь/);
+  assert.match(okBar, /Оформить выбранные \(3 компл\. · AISI 304\)/);
+  assert.ok(!okBar.includes('disabled'));
+
   const payload = u.buildUtmOrderPayload(SAMPLE_KITS);
   assert.equal(payload.length, 2);
   assert.equal(payload[0].material, 'AISI 304');
@@ -156,11 +176,11 @@ test('app-4.js содержит предзаполнение штатной фо
   assert.ok(app4Code.includes('contract_item_id: ctx.contract_item_id'));
 });
 
-test('версия v2.46.346 согласована во всех файлах фронта', () => {
+test('версия v2.46.347 согласована во всех файлах фронта', () => {
   const vj = JSON.parse(fs.readFileSync(path.join(ROOT, 'version.json'), 'utf8'));
-  assert.equal(vj.version, 'v2.46.346');
+  assert.equal(vj.version, 'v2.46.347');
   assert.equal(vj.date, '28.12.2026');
-  assert.match(fs.readFileSync(path.join(ROOT, 'app-1.js'), 'utf8'), /APP_VERSION = "v2.46.346"/);
-  assert.match(fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8'), /atomus-v2.46.346/);
-  assert.match(fs.readFileSync(path.join(ROOT, 'app-3.js'), 'utf8'), /version:'v2.46.346'/);
+  assert.match(fs.readFileSync(path.join(ROOT, 'app-1.js'), 'utf8'), /APP_VERSION = "v2.46.347"/);
+  assert.match(fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8'), /atomus-v2.46.347/);
+  assert.match(fs.readFileSync(path.join(ROOT, 'app-3.js'), 'utf8'), /version:'v2.46.347'/);
 });
