@@ -1179,27 +1179,44 @@
     return list;
   }
   function utmKitTitle(k) {
-    // v2.46.357: название строки — из корпуса (обозначение и наименование mfg), не из позиции договора.
+    // v2.46.357: название со сборочного чертежа или корпуса (mfg), не из позиции договора.
     var des = String(k.designation || '').trim();
-    var nm = String(k.name || '').trim();
-    if (des && nm && nm.toLowerCase().indexOf(des.toLowerCase()) < 0) return des + ' ' + nm;
+    var nm = String(k.display_name || k.name || '').trim();
+    if (des && nm) {
+      var rest = nm;
+      var lead = /^(?:AG|АГ|AГ|АG)-\d+(?:[.\-][A-Za-zА-Яа-яЁё0-9]+)*/i;
+      while (rest) {
+        if (rest.toLowerCase().indexOf(des.toLowerCase()) === 0 &&
+            (rest.length === des.length || /[\s,:;]/.test(rest.charAt(des.length)))) {
+          rest = rest.slice(des.length);
+        } else {
+          var m = rest.match(lead);
+          if (!m) break;
+          var after = rest.slice(m[0].length);
+          if (after && !/^[\s,:;]/.test(after)) break;
+          rest = after;
+        }
+        rest = rest.replace(/^[\s,:;—–-]+/, '');
+      }
+      return rest ? des + ' ' + rest : des;
+    }
     return nm || des || ('Корпус ' + des);
   }
   function utmDestinationsHtml(k) {
     var dests = Array.isArray(k.destinations) ? k.destinations : [];
-    if (dests.length < 2) return utmDestChipHtml(k);
+    if (!dests.length) return utmDestChipHtml(k);
     return dests.map(function (d) {
       var stock = d.destination_type === 'stock' || !d.contract_id;
       var lbl = stock ? 'Склад' : (d.destination_label || d.contract_number || 'Договор');
-      return '<span class="utm-dest-chip' + (stock ? ' stock' : '') + '">' + _esc(lbl + ' — ' + fmt(d.kits_count || 1)) + '</span>';
+      var qty = d.kits_count || (dests.length === 1 ? k.kits_count : 0) || 1;
+      return '<span class="utm-dest-chip' + (stock ? ' stock' : '') + '">' + _esc(lbl + ' — ' + fmt(qty)) + '</span>';
     }).join(' ');
   }
   function utmDestChipHtml(k) {
     var isStock = (k.destination_type === 'stock') || (!k.contract_id && String(k.destination_label || '').toLowerCase() === 'склад');
     if (isStock) return '<span class="utm-dest-chip stock">Склад</span>';
     var lbl = k.destination_label || k.contract_number || 'Договор';
-    var suffix = (lbl.indexOf('компл.') >= 0) ? '' : (' (' + fmt(k.kits_count || 1) + ' компл.)');
-    return '<span class="utm-dest-chip">' + _esc(lbl + suffix) + '</span>';
+    return '<span class="utm-dest-chip">' + _esc(lbl + ' — ' + fmt(k.kits_count || 1)) + '</span>';
   }
   function buildUtmOrderPayload(kits) {
     var mode = st.utm.mode === 'missing' ? 'missing' : 'full';

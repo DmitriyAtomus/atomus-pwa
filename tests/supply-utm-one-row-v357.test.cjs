@@ -44,3 +44,30 @@ test('заказ строки с двумя договорами делится 
   assert.equal(p.length, 2);
   assert.deepEqual(JSON.parse(JSON.stringify(p.map(x => [x.contract_id, x.contract_item_id, x.kits_count, x.positions[0].qty]))), [[22, 186, 2, 4], [23, 213, 6, 12]]);
 });
+
+test('название строки не дублирует обозначение и сохраняет полезный текст', () => {
+  const u = loadWtb();
+  const title = (extra) => {
+    const k = Object.assign({}, KIT, extra);
+    const html = u.utmTable(null, [k]);
+    const m = html.match(/<div class="utm-name"[^>]*>([^<]*)<\/div>/);
+    assert.ok(m);
+    return m[1];
+  };
+  assert.equal(title({ designation: 'AG-19.000.000СБ', name: 'AG-19.000.005C BS-TEF027M ED Блок нагревателя' }),
+    'AG-19.000.000СБ BS-TEF027M ED Блок нагревателя');
+  assert.equal(title({ designation: 'AG-19.000.000СБ', name: 'AG-19.000.000СБ AG-19.000.005C Блок нагревателя NG' }),
+    'AG-19.000.000СБ Блок нагревателя NG');
+  assert.equal(title({ designation: 'AG-05.000.000СБ', name: 'Каталожное имя', display_name: 'Блок УФО 1100×250' }),
+    'AG-05.000.000СБ Блок УФО 1100×250');
+  assert.equal(title({ designation: '', name: 'AG-29.000.00СБ Бак 250л' }), 'AG-29.000.00СБ Бак 250л');
+  assert.equal(title({ designation: 'AG-38.000.000СБ', name: 'КОРПУС_УДФ-1' }), 'AG-38.000.000СБ КОРПУС_УДФ-1');
+});
+
+test('чип единственного назначения имеет тот же формат, что и несколько', () => {
+  const u = loadWtb();
+  const single = Object.assign({}, KIT, { kits_count: 6, destinations: [KIT.destinations[1]] });
+  assert.match(u.utmTable(null, [single]), /28АГ ГРИНВУД ООО — 6<\/span>/);
+  const legacy = Object.assign({}, KIT, { destinations: undefined, destination_label: '28АГ ГРИНВУД ООО', kits_count: 3 });
+  assert.match(u.utmTable(null, [legacy]), /28АГ ГРИНВУД ООО — 3<\/span>/);
+});

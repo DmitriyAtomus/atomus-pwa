@@ -900,7 +900,7 @@ button.wsp-badge.orange.count:disabled{background:#fff;border-color:var(--wtb-bo
 .utm-qty { font-size: 14px; font-weight: 750; color: #0f172a; line-height: 1.25; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .utm-qty .d { color: #64748b; font-weight: 650; }
 .utm-dest { margin-top: 4px; display: flex; flex-wrap: wrap; gap: 4px; }
-.utm-dest-chip { display: inline-flex; align-items: center; max-width: 100%; height: 20px; padding: 0 7px; border-radius: 6px; background: #eff6ff; border: 1px solid #dbeafe; color: #1d4ed8; font-size: 11.5px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.utm-dest-chip { display: inline-flex; align-items: center; max-width: 100%; min-height: 20px; padding: 0 7px; border-radius: 6px; background: #eff6ff; border: 1px solid #dbeafe; color: #1d4ed8; font-size: 11.5px; font-weight: 700; white-space: normal; overflow-wrap: anywhere; box-sizing: border-box; }
 .utm-dest-chip.stock { background: #f1f5f9; border-color: #e2e8f0; color: #334155; }
 
 .utm-files { display: flex; gap: 4px; align-items: center; }
