@@ -22042,7 +22042,7 @@ function _mfgConsolidatedFormData() {
     return {
       item_id: Number(k.item_id),
       kits_count: kc,
-      material: k.material || 'Черная сталь',
+      material: _mfgConsolidatedMaterial(idx, k),
       contract_id: k.contract_id || null,
       contract_item_id: k.contract_item_id || null,
       destination_label: k.destination_label || 'Склад',
@@ -22057,6 +22057,45 @@ function _mfgConsolidatedFormData() {
     subject: (document.getElementById('mo-subject') || {}).value || '',
     body: (document.getElementById('mo-body') || {}).value || ''
   };
+}
+
+// v2.46.359: тот же список материалов, что в обычной форме «Изготовление корпусов».
+const MFG_ORDER_MATERIALS = ['AISI 304', 'Черная сталь', 'Оцинкованная сталь'];
+function _mfgMaterialOptions(current) {
+  const cur = String(current || '').trim();
+  const list = MFG_ORDER_MATERIALS.slice();
+  if (cur && !list.some(m => m.toLowerCase() === cur.toLowerCase())) list.unshift(cur);
+  return list;
+}
+function _mfgConsolidatedMaterial(idx, k) {
+  const on = document.querySelector('#mfg-order-modal [data-ck-mat="' + idx + '"] button.on');
+  return (on && on.dataset.mat) || k.material || 'Черная сталь';
+}
+function mfgConsolidatedSetMaterial(idx, btn) {
+  const box = btn && btn.parentElement;
+  if (!box) return;
+  box.querySelectorAll('button').forEach(b => { b.className = ''; });
+  btn.className = 'on';
+  const kits = state._mfgConsolidatedKits || [];
+  if (kits[idx]) {
+    kits[idx].material = btn.dataset.mat;
+    (kits[idx].positions || []).forEach(p => { p.material = btn.dataset.mat; });
+  }
+  const row = document.querySelector('#mfg-order-modal .mo-row[data-ck-idx="' + idx + '"] small');
+  if (row && kits[idx]) {
+    const parts = row.textContent.split(' · ');
+    parts[0] = btn.dataset.mat;
+    row.textContent = parts.join(' · ');
+  }
+  const ta = document.getElementById('mo-body');
+  if (ta && kits.length) {
+    // Обновляем строку состава в тексте письма, если он ещё шаблонный.
+    const lines = ta.value.split('\n');
+    const prefix = (idx + 1) + '. ';
+    const li = lines.findIndex(l => l.indexOf(prefix) === 0 && l.indexOf('материал: ') >= 0);
+    if (li >= 0) lines[li] = lines[li].replace(/материал: [^\[]+/, 'материал: ' + btn.dataset.mat + ' ');
+    ta.value = lines.join('\n');
+  }
 }
 
 function mfgConsolidatedQtyStep(idx, delta) {
@@ -22264,7 +22303,13 @@ window.openUtmOrderFromWtb = async function (kits, supplierInfo, onDone) {
             '<span class="ds">' + escapeHtml(k.designation || '—') + '</span>' +
             '<span class="nm"><b>' + escapeHtml(k.name || k.product_name || '') + '</b><br>' +
               '<small>' + escapeHtml(k.material || 'Черная сталь') + ' · ' + escapeHtml(k.destination_label || 'Склад') + ' · ' + pcs + ' дет.</small></span>' +
-            '<div class="mo-kit-stepper" style="margin-left:auto;">' +
+            '<div class="pdx-mode mo-ck-mat" data-ck-mat="' + idx + '" role="group" aria-label="Материал комплекта" style="margin-left:auto;">' +
+              _mfgMaterialOptions(k.material).map(mv =>
+                '<button type="button" data-mat="' + escapeHtml(mv) + '"' +
+                  (mv.toLowerCase() === String(k.material || 'Черная сталь').toLowerCase() ? ' class="on"' : '') +
+                  ' onclick="mfgConsolidatedSetMaterial(' + idx + ', this)">' + escapeHtml(mv) + '</button>').join('') +
+            '</div>' +
+            '<div class="mo-kit-stepper">' +
               '<button type="button" onclick="mfgConsolidatedQtyStep(' + idx + ',-1)">−</button>' +
               '<input type="number" min="1" max="999" data-ck-qty="' + idx + '" value="' + k.kits_count + '" oninput="mfgConsolidatedRefreshSummary()">' +
               '<button type="button" onclick="mfgConsolidatedQtyStep(' + idx + ',1)">+</button>' +

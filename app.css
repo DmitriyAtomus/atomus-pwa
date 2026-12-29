@@ -28243,3 +28243,14 @@ button.sc-chip, .sc-chip[onclick] { cursor: pointer; }
   color: #6b7280;
   overflow-wrap: anywhere;
 }
+
+/* v2.46.359: выбор материала комплекта в сводном заказе УТМ */
+.mo-row .mo-ck-mat { flex: none; margin-bottom: 0; }
+.mo-row .mo-ck-mat button { flex: none; white-space: nowrap; padding: 6px 8px; }
+.mp-body { white-space: pre-wrap; }
+@media (max-width: 640px) {
+  .mo-row[data-ck-idx] { flex-wrap: wrap; }
+  .mo-row[data-ck-idx] .nm { flex: 1 1 120px; }
+  .mo-row[data-ck-idx] .mo-ck-mat { order: 5; flex: 1 1 100%; margin-left: 0 !important; }
+  .mo-row[data-ck-idx] .mo-ck-mat button { flex: 1; }
+}
