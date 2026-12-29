@@ -915,6 +915,7 @@
 
   // ---------- превью письма: куда пойдут позиции
   wrap('_renderOrderPreviewModal', function (draft) {
+    if (draft && draft.is_mfg) return;
     const items = (draft && draft.items) || [];
     if (!items.length) return;
     const modal = document.querySelector('.modal-overlay.visible .modal:last-child') || document.querySelector('.modal-overlay.visible .modal');

@@ -21445,7 +21445,7 @@ function _mfgJournalRender(filter) {
           escapeHtml((o.item_designation ? o.item_designation + ' ' : '') + (o.item_name || '')) + '</b>' +
           '<small style="display:block;color:var(--text-faint);">' +
           escapeHtml(o.supplier_name || 'без поставщика') + ' · ' + o.parts_count + ' поз. · ' +
-          o.pieces_count + ' шт' + (o.sent_via === 'mail' ? ' · ✉ письмом' : '') + '</small></span>' +
+          o.pieces_count + ' шт' + (o.sent_via === 'mail' ? ' · ✉ письмом' : (o.sent_via === 'download' ? ' · Архив скачан' : '')) + '</small></span>' +
         '<span class="pdx-st ' + st[0] + '" title="Нажми, чтобы сменить статус" ' +
           'onclick="mfgJournalStatus(' + o.id + ',\'' + o.status + '\')">' + st[1] + '</span>' +
         '<span class="dt">' + (dt ? dt.slice(8, 10) + '.' + dt.slice(5, 7) : '') + '</span>' +

@@ -11929,7 +11929,160 @@ let _opCurrentDraft = null;
 let _opBodyDirty = false;   // юзер вручную правил textarea — не перезаписываем
 let _opSubjectDirty = false;
 
+
+function _mfgFmtSize(n) {
+  n = Number(n || 0);
+  if (n >= 1024 * 1024) return (n / (1024 * 1024)).toFixed(1).replace('.', ',') + ' МБ';
+  if (n >= 1024) return Math.round(n / 1024) + ' КБ';
+  return n + ' Б';
+}
+
+async function _mfgOpenAttachment(url, name, inline) {
+  try {
+    const resp = await fetch(API_BASE + url + (inline ? (url.indexOf('?') >= 0 ? '&' : '?') + 'inline=1' : ''), {
+      headers: { 'Authorization': 'Bearer ' + (localStorage.getItem(TOKEN_KEY) || '') },
+    });
+    if (!resp.ok) {
+      const e = await resp.json().catch(() => ({}));
+      showToast(e.message || 'Не удалось открыть файл', 'error');
+      return;
+    }
+    const blob = await resp.blob();
+    const href = URL.createObjectURL(blob);
+    if (inline) window.open(href, '_blank');
+    else {
+      const a = document.createElement('a');
+      a.href = href;
+      a.download = name || 'file';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    }
+    setTimeout(() => URL.revokeObjectURL(href), 30000);
+  } catch (e) {
+    showToast('Сеть: ' + (e.message || e), 'error');
+  }
+}
+
+function _mfgPlural(n, one, few, many) {
+  n = Math.abs(Number(n) || 0);
+  if (n % 10 === 1 && n % 100 !== 11) return one;
+  if ([2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100)) return few;
+  return many;
+}
+
+function _renderMfgOrderPreviewModal(draft) {
+  _opCurrentDraft = draft;
+  _opBodyDirty = false;
+  _opSubjectDirty = false;
+  const overlayId = 'order-preview-modal';
+  let m = document.getElementById(overlayId);
+  if (m) m.remove();
+  m = document.createElement('div');
+  m.id = overlayId;
+  m.className = 'modal-overlay order-preview-modal mfg-mail-preview';
+  const docs = (draft.mfg_orders || []).map(o => o.doc_number).filter(Boolean);
+  const docLabel = docs.join(' / ');
+  const title = 'Заявка ' + (draft.order_label || ('ORD-' + draft.id)) + (docLabel ? ' / ' + docLabel : '') + ' · превью письма';
+  const housings = draft.housings || [];
+  const sum = draft.mfg_summary || {};
+  const n = Number(sum.housings_count || housings.length || 0);
+  const word = _mfgPlural(n, 'корпус', 'корпуса', 'корпусов');
+  const dests = {};
+  housings.forEach(h => {
+    const k = h.destination_label || 'Не выбрано';
+    dests[k] = (dests[k] || 0) + 1;
+  });
+  const destText = Object.keys(dests).map(k => k + ' — ' + dests[k] + ' ' + _mfgPlural(dests[k], 'корпус', 'корпуса', 'корпусов')).join(' · ');
+  const firstMfg = (draft.mfg_orders || [])[0];
+  let banner;
+  if (draft.emailed) banner = 'УТМ · изготовление корпусов. Письмо поставщику уже отправлялось.';
+  else if (draft.downloaded_only) banner = 'УТМ · изготовление корпусов. Архив ' + (docLabel || '') + ' только скачивали, письмо поставщику ещё не отправлялось.';
+  else banner = 'УТМ · изготовление корпусов. Письмо поставщику ещё не отправлялось.';
+  const openTarget = firstMfg ? ('Открыть ' + (firstMfg.doc_number || '') + ' →') : 'Открыть «Изготовление корпусов» →';
+  const openLink = ' <a href="#" onclick="document.getElementById(\'' + overlayId + '\').remove(); if (typeof mfgOrdersJournal === \'function\') mfgOrdersJournal(); return false;">' + escapeHtml(openTarget) + '</a>';
+  const rows = housings.map((h, i) =>
+    '<tr><td>' + (i + 1) + '</td><td>' + escapeHtml(h.designation || '') + '</td><td>' + escapeHtml(h.name || '') +
+    '</td><td class="c">' + escapeHtml(String(h.kits_count || 0)) + '</td><td>' + escapeHtml(h.material_thickness || '') +
+    '</td><td>' + escapeHtml(h.destination_label || '') + '</td></tr>'
+  ).join('');
+  const atts = draft.attachments || [];
+  const bills = atts.filter(a => a.role === 'housing_bill');
+  const cards = [];
+  atts.forEach(a => {
+    if (a.role === 'housing_bill') return;
+    const icon = a.kind === 'zip' ? 'ZIP' : (a.kind === 'pdf' ? 'PDF' : 'XLSX');
+    const action = a.kind === 'zip' ? 'Скачать' : 'Открыть';
+    let cap = a.caption || '';
+    if (a.role === 'bill') cap = 'общая ведомость · ' + (sum.positions_count || '') + ' позиций · ' + (sum.pieces || '') + ' шт.';
+    if (a.role === 'archive') cap = 'раскрой DXF и чертежи PDF по ' + n + ' ' + word + ' · ' + _mfgFmtSize(a.size);
+    if (a.role === 'bending_pdf') cap = 'чертежи PDF из того же архива ' + (docLabel || '');
+    cards.push(
+      '<div class="mfg-mail-file">' +
+        '<span class="mfg-mail-kind">' + icon + '</span>' +
+        '<span class="mfg-mail-file-name"><b>' + escapeHtml(a.name) + '</b><small>' + escapeHtml(cap) + '</small></span>' +
+        '<button type="button" class="op-attachment-link" onclick="_mfgOpenAttachment(\'' + String(a.download_url || '').replace(/'/g, '') + '\',\'' + String(a.name || '').replace(/'/g, '') + '\',' + (a.kind === 'zip' ? 'false' : 'true') + ')">' + action + '</button>' +
+      '</div>'
+    );
+  });
+  if (bills.length) {
+    const billLinks = bills.map(b =>
+      '<button type="button" class="op-attachment-link" onclick="_mfgOpenAttachment(\'' + String(b.download_url || '').replace(/'/g, '') + '\',\'' + String(b.name || '').replace(/'/g, '') + '\',true)">' + escapeHtml(b.short_code || b.name) + '</button>'
+    ).join(' · ');
+    cards.splice(Math.min(2, cards.length), 0,
+      '<div class="mfg-mail-file mfg-mail-bills">' +
+        '<span class="mfg-mail-kind">XLSX</span>' +
+        '<span class="mfg-mail-file-name"><b>Ведомости по корпусам — ' + bills.length + ' ' + _mfgPlural(bills.length, 'файл', 'файла', 'файлов') + '</b><small>' + billLinks + '</small></span>' +
+      '</div>'
+    );
+  }
+  const blockers = draft.blockers || [];
+  const blockHtml = blockers.length
+    ? '<div class="op-status err" style="display:block;">' + blockers.map(b => escapeHtml(b)).join('<br>') +
+      (draft.needs_mfg_form ? openLink : '') + '</div>'
+    : '';
+  const sendDisabled = draft.can_send ? '' : ' disabled';
+  m.innerHTML =
+    '<div class="modal mfg-mail-modal" style="max-width:1100px;width:calc(100vw - 24px);max-height:92vh;display:flex;flex-direction:column;">' +
+      '<div class="modal-header">' +
+        '<h2><i class="ti ti-mail-send"></i> ' + escapeHtml(title) + '</h2>' +
+        '<button class="icon-btn" onclick="document.getElementById(\'' + overlayId + '\').remove()"><i class="ti ti-x"></i></button>' +
+      '</div>' +
+      '<div class="modal-content" style="overflow-y:auto;display:flex;flex-direction:column;gap:10px;">' +
+        '<div class="mfg-mail-banner">' + escapeHtml(banner) + openLink + '</div>' +
+        '<div class="sc-preview-dest mfg-mail-dest"><i class="ti ti-map-pin"></i> Куда: ' + escapeHtml(destText || '—') + '</div>' +
+        '<div class="op-field"><label>Кому</label>' +
+          '<input type="email" id="op-to" value="' + escapeHtml((draft.preview && draft.preview.to) || '') + '"></div>' +
+        '<div class="op-field"><label>Тема</label>' +
+          '<input type="text" id="op-subject" oninput="_opSubjectDirty=true" value="' + escapeHtml((draft.preview && draft.preview.subject) || '') + '"></div>' +
+        '<div class="mfg-mail-letter">' +
+          '<div class="mfg-mail-html">' + ((draft.preview && draft.preview.html) || '') + '</div>' +
+          '<details><summary>Изменить текст письма</summary>' +
+            '<textarea id="op-body" oninput="_opBodyDirty=true" style="min-height:180px;width:100%;box-sizing:border-box;font-family:ui-monospace,Consolas,monospace;font-size:12.5px;">' + escapeHtml((draft.preview && draft.preview.body) || '') + '</textarea>' +
+          '</details>' +
+        '</div>' +
+        '<div class="mfg-mail-atts"><div class="mfg-mail-atts-head">Вложения — ' + atts.length + ' ' + _mfgPlural(atts.length, 'файл', 'файла', 'файлов') + ' <small>Файлы из заказа на изготовление ' + escapeHtml(docLabel) + '</small></div>' +
+          cards.join('') +
+        '</div>' +
+        blockHtml +
+        '<div id="op-status" class="op-status" style="display:none;"></div>' +
+      '</div>' +
+      '<div class="modal-footer mfg-mail-footer">' +
+        '<div class="mfg-mail-hint">После отправки ' + escapeHtml(draft.order_label || '') + (docLabel ? ' и ' + escapeHtml(docLabel) : '') + ' будут отмечены как отправленные по почте. Изменить состав комплектов можно в «Изготовлении корпусов».</div>' +
+        '<button class="btn btn-secondary" onclick="document.getElementById(\'' + overlayId + '\').remove()">Отмена</button>' +
+        '<button class="btn btn-primary" id="op-send-btn"' + sendDisabled + ' onclick="submitOrderPreview(' + Number(draft.id) + ')"><i class="ti ti-send"></i> Отправить</button>' +
+      '</div>' +
+    '</div>';
+  document.body.appendChild(m);
+  m.addEventListener('click', (e) => { if (e.target === m) m.remove(); });
+  m.classList.add('visible');
+}
+
+
 function _renderOrderPreviewModal(draft) {
+  if (draft && draft.is_mfg) {
+    return _renderMfgOrderPreviewModal(draft);
+  }
   _opCurrentDraft = draft;
   _opBodyDirty = false;
   _opSubjectDirty = false;
@@ -12773,6 +12926,16 @@ async function _opReloadDraft() {
 }
 
 async function submitOrderPreview(orderId) {
+  if (window._opSendInFlight) return;
+  window._opSendInFlight = true;
+  try {
+    return await _submitOrderPreviewInner(orderId);
+  } finally {
+    window._opSendInFlight = false;
+  }
+}
+
+async function _submitOrderPreviewInner(orderId) {
   const to = (document.getElementById('op-to')?.value || '').trim();
   const subject = (document.getElementById('op-subject')?.value || '').trim();
   const body = (document.getElementById('op-body')?.value || '').trim();
@@ -12808,12 +12971,20 @@ async function submitOrderPreview(orderId) {
         'Authorization': 'Bearer ' + (localStorage.getItem(TOKEN_KEY) || ''),
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify({ email: to, subject, body }),
+      body: JSON.stringify(Object.assign({ email: to, subject, body }, (_opCurrentDraft && _opCurrentDraft.is_mfg) ? { preview_hash: _opCurrentDraft.preview_hash, confirm_resend: !!_opCurrentDraft._confirmResend } : {})),
       signal: ctrl.signal,
     });
     clearTimeout(timeoutTimer);
     let j = {};
     try { j = await resp.json(); } catch (_) {}
+    if (resp.status === 409 && _opCurrentDraft && _opCurrentDraft.is_mfg && _opCurrentDraft.emailed && !_opCurrentDraft._confirmResend && /повторн/i.test(j.message || '')) {
+      if (window.confirm(j.message || 'Письмо уже отправлялось. Отправить ещё раз?')) {
+        _opCurrentDraft._confirmResend = true;
+        if (btn) { btn.disabled = false; btn.innerHTML = origLabel; }
+        window._opSendInFlight = false;
+        return submitOrderPreview(orderId);
+      }
+    }
     if (!resp.ok || j.success === false) {
       const msg = j.message || j.error || ('HTTP ' + resp.status);
       setStatus('err', 'Не отправлено: ' + msg);
@@ -19511,6 +19682,7 @@ const HELP_FAQ = [
 // Changelog — что нового, от свежего к старому
 // ВАЖНО: ПРИ КАЖДОМ РЕЛИЗЕ Atom CRM добавлять новую запись сюда — первой в массиве!
 const HELP_CHANGELOG = [
+  {version:'v2.46.351',date:'29.12.2026',title:'Снабжение (УТМ): письмо поставщику по корпусам',features:['Кнопка «Отправить письмо» у заказа на изготовление корпусов открывает превью по корпусам: тема «Заявка ORD-… / З-… — изготовление корпусов», таблица корпусов с комплектами, материалом и назначением, вложения из сохранённого архива (общая ведомость, ведомости по корпусам, ZIP с DXF и PDF, чертежи гибки).','Плоский список деталей и выбор из каталога в этом превью больше не показываются. Статусы ORD и заказа на изготовление меняются только после успешной отправки; скачанный архив письмом не считается.']},
   {version:'v2.46.350',date:'29.12.2026',title:'Снабжение (УТМ): детали гибки по корпусам в карточке заказа',features:['В карточке заказа УТМ (изготовление корпусов) детали гибки теперь сгруппированы в сворачиваемые карточки по корпусам вместо плоского списка: шапка со сводкой корпусов, комплектов и деталей, кнопки «Развернуть все» / «Свернуть все» и бейдж комплектности.','Общие детали между корпусами (например, у AG-10 и AG-15) показываются в каждом корпусе только его количеством с пометкой «общая с …»; сверка со снимком подсвечивает недостачу, отсутствующие детали и выносит излишки/неопознанное в блок «Прочее / вне комплекта».','Назначение «Куда» можно менять сразу на весь корпус: если строки общие с другим корпусом, CRM предупреждает и разделяет непринятые строки, не затрагивая второй корпус. Для старых заказов без связи группировка идёт по каталогу с учётом суффиксов (-01) и без угадывания при неоднозначности.']},
   {version:'v2.46.349',date:'28.12.2026',title:'Снабжение: автосопоставление цен счёта (с НДС) и ручное сопоставление без дублей',features:['После распознавания и привязки входящего счёта CRM автоматически сопоставляет однозначные строки счёта с существующими строками заказа и записывает цены С НДС (если в счёте цены без НДС — пересчитывает с учётом НДС; повторно НДС не накручивается).','Учитываются артикулы, НС-коды, алиасы поставщика, кириллица/латиница и комплекты БИС (IDU+ODU); при другом количестве или упаковке строка не угадывается вслепую, а отправляется на проверку.','Подтверждение строк счёта больше не плодит дубли — существующие строки заказа обновляются, а новые (например, доставка) добавляются только по явному выбору в панели ручного сопоставления.']},
   {version:'v2.46.348',date:'28.12.2026',title:'Снабжение: каталог БИС On/Off в превью заявки',features:['В превью заявки поставщику БИС для строк «Наружный блок N» кнопка каталога открывает ту же подборку On/Off из прайса БИС, что и в «Что закупить»: автофильтр мощности, марки, классические / полупром, сначала дешевле.', 'В строку, письмо и DOCX заявки уходят код наружного блока (ODU), его НС и «шт.» вместо комплекта «Сплит-система …» в «компл.».', 'Выбор из каталога в превью сохраняется только в эту строку заказа и не перезаписывает общее название карточки; старое ошибочное название (например внутренний блок) больше не подставляется в «Наружный блок N» у БИС.']},

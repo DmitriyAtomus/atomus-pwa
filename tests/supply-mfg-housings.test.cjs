@@ -1,4 +1,4 @@
-// v2.46.350: группировка деталей гибки УТМ по корпусам в карточке заказа.
+// v2.46.351: группировка деталей гибки УТМ по корпусам в карточке заказа.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -104,7 +104,7 @@ function makeOrd591() {
   };
 }
 
-test('v2.46.350: orderChainHtml для УТМ рендерит карточки корпусов вместо плоского .sc-oc-items', () => {
+test('v2.46.351: orderChainHtml для УТМ рендерит карточки корпусов вместо плоского .sc-oc-items', () => {
   const html = scOrderChainHtml(makeOrd591());
   assert.doesNotMatch(html, /class="sc-oc-items"/);
   assert.match(html, /class="sc-mfg-wrap"/);
@@ -131,7 +131,7 @@ test('v2.46.350: orderChainHtml для УТМ рендерит карточки 
   assert.match(html, /scMfgOpenHousingDest\(591,5\)/);
 });
 
-test('v2.46.350: недостача, излишки и неоднозначность отображаются корректно', () => {
+test('v2.46.351: недостача, излишки и неоднозначность отображаются корректно', () => {
   const o = makeOrd591();
   o.mfg_housings.source = 'catalog_fallback';
   o.mfg_housings.housings[0].status = 'shortage';
@@ -153,7 +153,7 @@ test('v2.46.350: недостача, излишки и неоднозначно�
   assert.match(html, /\+ 4 шт\. прочее/);
 });
 
-test('v2.46.350: обычный (не УТМ) заказ остаётся плоским .sc-oc-items без изменений', () => {
+test('v2.46.351: обычный (не УТМ) заказ остаётся плоским .sc-oc-items без изменений', () => {
   const html = scOrderChainHtml({
     id: 600,
     order_label: 'ORD-600',
@@ -166,11 +166,11 @@ test('v2.46.350: обычный (не УТМ) заказ остаётся пло
   assert.doesNotMatch(html, /class="sc-mfg-wrap"/);
 });
 
-test('v2.46.350: версия согласована во всех файлах фронта и sw.js цел', () => {
+test('v2.46.351: версия согласована во всех файлах фронта и sw.js цел', () => {
   const vj = JSON.parse(fs.readFileSync(path.join(ROOT, 'version.json'), 'utf8'));
-  assert.equal(vj.version, 'v2.46.350');
+  assert.equal(vj.version, 'v2.46.351');
   assert.equal(vj.date, '29.12.2026');
-  assert.match(fs.readFileSync(path.join(ROOT, 'app-1.js'), 'utf8'), /APP_VERSION = "v2.46.350"/);
-  assert.match(fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8'), /atomus-v2\.46\.350/);
-  assert.match(fs.readFileSync(path.join(ROOT, 'app-3.js'), 'utf8'), /version:'v2\.46\.350'/);
+  assert.match(fs.readFileSync(path.join(ROOT, 'app-1.js'), 'utf8'), /APP_VERSION = "v2.46.351"/);
+  assert.match(fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8'), /atomus-v2\.46\.351/);
+  assert.match(fs.readFileSync(path.join(ROOT, 'app-3.js'), 'utf8'), /version:'v2\.46\.351'/);
 });
