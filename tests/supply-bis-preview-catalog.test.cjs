@@ -49,6 +49,6 @@ test('«Что закупить»: выбранная модель показы�
   assert.match(w, /bisFullName\(model\) \+ ' — ' \+ fmt\(total\) \+ ' шт\.'/);
 });
 
-test('версия v2.46.355', () => {
-  assert.equal(JSON.parse(fs.readFileSync(path.join(ROOT, 'version.json'), 'utf8')).version, 'v2.46.355');
+test('версия v2.46.356', () => {
+  assert.equal(JSON.parse(fs.readFileSync(path.join(ROOT, 'version.json'), 'utf8')).version, 'v2.46.356');
 });
