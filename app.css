@@ -28197,3 +28197,38 @@ button.sc-chip, .sc-chip[onclick] { cursor: pointer; }
   .sc-mfg-table th, .sc-mfg-table td { padding: 6px 8px; }
   .sc-mfg-total { font-size: 12.5px; padding: 9px 11px; }
 }
+
+/* v2.46.351: превью письма УТМ по корпусам */
+.mfg-mail-banner{background:#eef6f2;border:1px solid #cfe3d8;border-radius:10px;padding:10px 12px;font-size:13px;line-height:1.4;}
+.mfg-mail-banner a{margin-left:6px;white-space:nowrap;}
+.mfg-mail-letter{border:1px solid var(--border);border-radius:10px;padding:12px 14px;background:#fff;}
+.mfg-mail-html{font-size:14px;line-height:1.45;overflow-x:auto;}
+.mfg-mail-html table{width:100%;border-collapse:collapse;margin:8px 0;}
+.mfg-mail-html th,.mfg-mail-html td{border:1px solid #d7dee6;padding:6px 8px;text-align:left;vertical-align:top;}
+.mfg-mail-html th{background:#f4f7f6;}
+.mfg-mail-atts{display:flex;flex-direction:column;gap:8px;}
+.mfg-mail-atts-head{font-weight:600;}
+.mfg-mail-atts-head small{font-weight:400;color:var(--text-light);margin-left:6px;}
+.mfg-mail-file{display:flex;align-items:center;gap:10px;border:1px solid var(--border);border-radius:10px;padding:8px 10px;}
+.mfg-mail-kind{font-size:11px;font-weight:700;border:1px solid #d7dee6;border-radius:6px;padding:4px 6px;min-width:42px;text-align:center;}
+.mfg-mail-file-name{flex:1;min-width:0;}
+.mfg-mail-file-name b{display:block;overflow-wrap:anywhere;}
+.mfg-mail-file-name small{display:block;color:var(--text-light);}
+.mfg-mail-footer{display:flex;justify-content:flex-end;align-items:center;gap:8px;padding:12px 16px;border-top:1px solid var(--border);flex-wrap:wrap;}
+.mfg-mail-hint{flex:1;min-width:220px;font-size:12px;color:var(--text-light);}
+@media (max-width:520px){
+  .mfg-mail-modal{width:calc(100vw - 12px)!important;}
+  .mfg-mail-html table{font-size:12px;}
+  .mfg-mail-file{flex-wrap:wrap;}
+}
+
+.mfg-mail-html{overflow-x:auto;}
+.mfg-mail-html table{min-width:0;}
+@media (max-width:700px){
+  .mfg-mail-html table{min-width:560px;}
+}
+
+@media (max-width:520px){
+  .mfg-mail-html table{width:100%;min-width:0;table-layout:fixed;font-size:11px;}
+  .mfg-mail-html th,.mfg-mail-html td{padding:4px 3px;overflow-wrap:anywhere;}
+}
