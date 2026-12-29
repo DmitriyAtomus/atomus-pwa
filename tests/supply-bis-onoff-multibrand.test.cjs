@@ -69,7 +69,7 @@ test('одна загруженная марка — кнопки марок н�
   assert.doesNotMatch(h.bisPickerResults({ id: 's33|r1', name: 'Наружный блок 12' }), /bis-brands/);
 });
 
-test('версия v2.46.351', () => {
-  assert.equal(JSON.parse(fs.readFileSync(path.join(__dirname, '../version.json'), 'utf8')).version, 'v2.46.351');
-  assert.match(fs.readFileSync(path.join(__dirname, '../app-3.js'), 'utf8'), /const HELP_CHANGELOG = \[\s*\{version:'v2\.46\.351',date:'29\.12\.2026'/);
+test('версия v2.46.353', () => {
+  assert.equal(JSON.parse(fs.readFileSync(path.join(__dirname, '../version.json'), 'utf8')).version, 'v2.46.353');
+  assert.match(fs.readFileSync(path.join(__dirname, '../app-3.js'), 'utf8'), /const HELP_CHANGELOG = \[\s*\{version:'v2\.46\.353',date:'29\.12\.2026'/);
 });

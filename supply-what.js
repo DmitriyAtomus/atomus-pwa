@@ -605,7 +605,7 @@
     if (warnings.length) body += '<details class="wtb-diagnostics"><summary>Проверить состав · ' + warnings.length + '</summary>' + renderWarns(warnings) + '</details>';
     return '<section class="wtb-card ' + statusClass(row.status) + (open ? ' open' : '') + '" data-wtb-open="' + _esc(id) + '"><div class="wtb-ch">' +
       '<div class="wtb-pos">' + (normal.length ? '<label class="wtb-check"><input type="checkbox" aria-label="Выбрать комплектующие изделия" data-wtb-line-group="' + _esc(id) + '"' + (checked ? ' checked' : '') + '></label>' : _esc(row.position_no || '')) + '</div>' +
-      '<button type="button" class="wtb-heading-toggle" aria-expanded="' + open + '"><span class="name">' + _esc(productName(row)) + '</span><span class="meta2">' + fmt(row.qty) + ' ' + unit(row.unit) +
+      '<button type="button" class="wtb-heading-toggle" aria-expanded="' + open + '"><span class="name">' + _esc(productName(row)) + '</span>' + contractOriginalNameHtml(row) + '<span class="meta2">' + fmt(row.qty) + ' ' + unit(row.unit) +
       (withContract ? ' · договор ' + _esc(row.contract_number) : '') + ' · ' + positionText((row.children || []).length) + ' в составе</span><span class="wtb-pills">' + pills + '</span></button>' +
       productionStatus(row) + '<div class="wtb-cstat">' +
       (normal.length ? '<button type="button" class="wtb-order-btn" data-wtb-order-group="' + _esc(id) + '">Заказать</button>' : '') +
@@ -617,7 +617,7 @@
 
   function filterItems(items) {
     return (items || []).filter(function (row) {
-      if (matchQ([row.name, row.contract_number, row.model_article].join(' '))) return true;
+      if (matchQ([row.name, row.contract_number, row.model_article, row.model_display_name || ''].join(' '))) return true;
       return (row.children || []).some(function (c) { return matchQ(c.name + ' ' + (c.sku || '')); });
     });
   }
@@ -2367,7 +2367,15 @@
     return n + ' ' + (a > 10 && a < 20 ? 'позиций' : b === 1 ? 'позиция' : b > 1 && b < 5 ? 'позиции' : 'позиций');
   }
 
+  // v2.46.353: основное название — привязанная модель; name остаётся текстом договора.
+  function contractOriginalNameHtml(row) {
+    if (!row || !row.model_id || !row.model_display_name || !row.contract_name_differs) return '';
+    var original = row.contract_item_name != null ? row.contract_item_name : row.name;
+    return '<span class="contract-original-name">По договору: ' + _esc(original || '') + '</span>';
+  }
+
   function productName(row) {
+    if (row.model_id && row.model_display_name) return row.model_display_name;
     var name = row.name || row.model_article || 'Позиция договора';
     var article = String(row.model_article || '').toLowerCase().replace(/[\s._-]/g, '');
     var split = name.lastIndexOf(' · ');
@@ -2402,7 +2410,7 @@
   }
 
   function visibleChildren(row) {
-    var productMatches = matchQ([row.name, row.model_article].join(' '));
+    var productMatches = matchQ([row.name, row.model_article, row.model_display_name || ''].join(' '));
     return (row.children || []).filter(function (c) {
       return lineMatchesFilter(c) && (productMatches || matchQ(c.name + ' ' + (c.sku || '')));
     });
@@ -2876,7 +2884,7 @@
     var box = wtbModal('<section class="wtb-arrival" role="dialog" aria-modal="true" aria-labelledby="wtb-arrival-title">' +
       '<div class="wtb-modal-h"><h3 id="wtb-arrival-title">Пришло</h3>' +
       '<button type="button" class="modal-close" data-wtb-close aria-label="Закрыть">×</button></div>' +
-      '<div class="wtb-modal-lead">' + _esc(productName(product)) + ' · ' + _esc(product.contract_number) + '</div>' +
+      '<div class="wtb-modal-lead">' + _esc(productName(product)) + ' · ' + _esc(product.contract_number) + contractOriginalNameHtml(product) + '</div>' +
       '<div class="wtb-modal-b"><div class="wtb-arrival-card"><small>По заказу</small><b>' + _esc(child.name) +
       '</b><span>Осталось подтвердить ' + fmt(pending) + ' ' + unit(child.unit) + '</span></div>' +
       '<form class="wtb-arrival-search"><label for="wtb-arrival-query">Номер УПД, артикул или наименование</label>' +

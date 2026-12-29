@@ -28232,3 +28232,14 @@ button.sc-chip, .sc-chip[onclick] { cursor: pointer; }
   .mfg-mail-html table{width:100%;min-width:0;table-layout:fixed;font-size:11px;}
   .mfg-mail-html th,.mfg-mail-html td{padding:4px 3px;overflow-wrap:anywhere;}
 }
+
+/* v2.46.353: исходное название строки договора */
+.contract-original-name, .wtb-heading-toggle .contract-original-name {
+  display: block;
+  margin-top: 3px;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.4;
+  color: #6b7280;
+  overflow-wrap: anywhere;
+}
