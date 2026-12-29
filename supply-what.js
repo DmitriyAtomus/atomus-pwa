@@ -513,7 +513,7 @@
       (warn.length ? '<span class="wtb-inline-issue" title="' + _esc(warn.map(function (w) { return w.text || w.title; }).join('\n')) + '"><i class="ti ti-alert-triangle"></i> Проверить состав</span>' : '') +
       (Number(ch.issued_qty) && Number(ch.remaining_need) > 0 ? '<small>Выдано в работу ' + fmt(ch.issued_qty) + ' ' + unit(ch.unit) + '</small>' : '') +
       '</td><td class="wtb-ns-cell" data-label="Нужно / склад">' + needStock +
-      '</td><td data-label="В пути" class="wtb-num-wait">' + fmt(ch.in_transit_allocated) + '</td><td data-label="Купить" class="' + (ch.to_buy > 0 ? 'wtb-num-buy' : '') + '">' + fmt(ch.to_buy) +
+      '</td><td data-label="В пути" class="wtb-num-wait">' + fmt(ch.in_transit_allocated) + '</td><td data-label="Купить" class="' + (ch.to_buy > 0 ? 'wtb-num-buy' : '') + '">' + fmt(ch.to_order != null ? ch.to_order : ch.to_buy) +
       '</td><td class="wtb-sup-cell" data-label="Поставщик">' + supplierChip(line, !inBundle && can) +
       '</td><td class="wtb-actions-cell" data-label="Состояние"><span class="wtb-line-state ' + statusClass(ch.status) + '">' + _esc(lineStatus(row, ch)) + '</span><div class="wtb-line-actions">' + action + draftChips(ch.drafts) + '</div></td></tr>';
   }
@@ -2419,6 +2419,7 @@
   function lineStatus(row, ch) {
     if (row.historical) return 'Отправлено';
     if (ch.inactive || ch.status === 'inactive_bom') return 'Ошибка состава';
+    if (Number(ch.to_buy) > 0 && ch.to_order != null && Number(ch.to_order) <= 0 && (ch.drafts || []).length) return 'В черновике';
     if (Number(ch.to_buy) > 0) return 'Нужно купить';
     if (Number(ch.in_transit_allocated) > 0) return 'Заказано · в пути';
     if (Number(ch.stock_available_to_reserve) > 0 || ch.in_stock_not_reserved) return 'Есть на складе';

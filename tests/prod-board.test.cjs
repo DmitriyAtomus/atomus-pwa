@@ -92,13 +92,13 @@ test('плашка отгрузки берёт самую просроченну
   assert.equal(pb.ppbShipment([]), null);
 });
 
-test('файлы подключены, версия v2.46.354 одна и та же везде', () => {
+test('файлы подключены, версия v2.46.355 одна и та же везде', () => {
   assert.match(read('index.html'), /href="\/prod-board\.css"/);
   assert.match(read('index.html'), /src="\/prod-board\.js"/);
   assert.match(read('sw.js'), /'\/prod-board\.js',\n\s*'\/prod-board\.css'/);
   const v = JSON.parse(read('version.json'));
-  assert.deepEqual([v.version, v.date], ['v2.46.354', '29.12.2026']);
-  assert.match(read('app-1.js'), /const APP_VERSION = "v2\.46\.354"/);
-  assert.match(read('sw.js'), /atomus-v2\.46\.354/);
-  assert.match(read('app-3.js'), /const HELP_CHANGELOG = \[\s*\{version:'v2\.46\.354',date:'29\.12\.2026'/);
+  assert.deepEqual([v.version, v.date], ['v2.46.355', '29.12.2026']);
+  assert.match(read('app-1.js'), /const APP_VERSION = "v2\.46\.355"/);
+  assert.match(read('sw.js'), /atomus-v2\.46\.355/);
+  assert.match(read('app-3.js'), /const HELP_CHANGELOG = \[\s*\{version:'v2\.46\.355',date:'29\.12\.2026'/);
 });
