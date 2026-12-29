@@ -6871,6 +6871,7 @@ function _mailRenderList() {
 // письмо первым. Поставщик подставляет адрес из справочника; адрес остаётся
 // редактируемым на случай дополнительной почты.
 async function openNewMailComposer() {
+  if (_mailSendBusy.has('compose')) { showToast('Письмо отправляется…', 'info'); return; }
   if (!cache.suppliers) {
     try {
       const d = await apiGet('/api/suppliers');
@@ -6940,25 +6941,32 @@ function mailComposeSupplierChanged() {
 }
 
 async function sendNewMail() {
+  if (_mailSendBusy.has('compose')) return;
+  const modal = document.getElementById('mail-compose-modal');
   const to = ((document.getElementById('mail-compose-to') || {}).value || '').trim();
   const subject = ((document.getElementById('mail-compose-subject') || {}).value || '').trim();
   const body = ((document.getElementById('mail-compose-body') || {}).value || '').trim();
   if (!to || !to.includes('@')) { showToast('Укажите правильный e-mail получателя', 'error'); return; }
   if (!body) { showToast('Напишите текст письма', 'error'); return; }
   const btn = document.getElementById('mail-compose-send');
-  if (btn) { btn.disabled = true; btn.innerHTML = '<i class="ti ti-loader"></i> Отправляем…'; }
+  const fields = ['mail-compose-supplier', 'mail-compose-to', 'mail-compose-subject', 'mail-compose-body']
+    .map(id => document.getElementById(id)).filter(Boolean);
+  _mailSendBusy.set('compose', true);
+  fields.forEach(el => { el.disabled = true; });
+  if (btn) { btn.disabled = true; btn.setAttribute('aria-busy', 'true'); btn.innerHTML = '<i class="ti ti-loader"></i> Отправляется…'; }
   try {
-    const r = await apiPost('/api/mail/compose', { to: to, subject: subject, body: body });
-    const d = (r && r.data) || {};
-    if (!r || !r.ok || !d.ok) throw new Error(d.message || 'Не удалось отправить');
-    document.getElementById('mail-compose-modal')?.remove();
+    await _mailPostOnce('compose', '/api/mail/compose', { to: to, subject: subject, body: body });
+    if (modal) modal.remove();
     showToast('Письмо отправлено', 'success');
     state._mailFilter = 'mail';
     await loadMailMessenger();
     await openMailThread(to);
   } catch (e) {
-    showToast((e && e.message) || 'Ошибка отправки', 'error');
-    if (btn) { btn.disabled = false; btn.innerHTML = '<i class="ti ti-send"></i> Отправить'; }
+    if (!e || !e.cancelled) showToast((e && e.message) || 'Ошибка отправки', 'error');
+  } finally {
+    _mailSendBusy.delete('compose');
+    fields.forEach(el => { el.disabled = false; });
+    if (btn) { btn.disabled = false; btn.setAttribute('aria-busy', 'false'); btn.innerHTML = '<i class="ti ti-send"></i> Отправить'; }
   }
 }
 function _mailInitials(n) {
@@ -7028,7 +7036,7 @@ async function _mailPollTick() {
       const d = await apiGet('/api/mail/thread?peer=' + encodeURIComponent(peer));
       const msgs = d.messages || [];
       const key = msgs.length + ':' + (msgs.length ? String(msgs[msgs.length - 1].id) + '|' + (msgs[msgs.length - 1].at || '') : '') + ':' + (d.seen_until || '');
-      if (key !== _mailLastMsgKey) {
+      if (key !== _mailLastMsgKey && !_mailSendBusy.has('reply:' + peer)) {
         // сохраняем набранный ответ, перерисовываем, возвращаем текст
         const inp = document.getElementById('mail-reply-text');
         const draft = inp ? inp.value : '';
@@ -7113,10 +7121,11 @@ async function openMailThread(peer) {
       html += '<div style="padding:10px 12px;border-top:1px solid var(--border);display:flex;gap:8px;align-items:flex-end;">' +
         '<span class="mm-ch ' + (isMax ? 'max' : 'mail') + '" style="align-self:center;flex:none;" title="Канал ответа">' + (isMax ? '💬 MAX' : '✉ ПОЧТА') + '</span>' +
         '<textarea id="mail-reply-text" rows="2" placeholder="Написать ответ… (уйдёт ' + (isMax ? 'в MAX' : 'письмом') + ')" style="flex:1;padding:9px 12px;border:1.5px solid var(--border);border-radius:8px;resize:vertical;box-sizing:border-box;font-size:14px;"></textarea>' +
-        '<button class="btn btn-primary" onclick="sendMailReply()" title="Отправить"><i class="ti ti-send"></i></button>' +
+        '<button class="btn btn-primary" id="mail-reply-send" onclick="sendMailReply()" title="Отправить" aria-label="Отправить"><i class="ti ti-send"></i></button>' +
       '</div>';
     }
     pane.innerHTML = html;
+    _mailSyncReplySending(peer);
     const m = document.getElementById('mail-thread-msgs'); if (m) m.scrollTop = m.scrollHeight;
     // v2.45.709: открыл диалог → прочитано (кружок гаснет, бейджи пересчитываются)
     try {
@@ -7322,19 +7331,158 @@ async function chatFileToPay(inboxId, idx) {
   } catch (e) { showToast('Ошибка', 'error'); }
 }
 
+// v2.46.360: одна отправка сообщения, без автоматических повторов
+const _mailSendBusy = new Map();
+const _mailSendAttempts = new Map();
+function _mailNewRequestId() {
+  try {
+    if (window.crypto && typeof window.crypto.randomUUID === 'function') return window.crypto.randomUUID();
+    if (window.crypto && typeof window.crypto.getRandomValues === 'function') {
+      const a = new Uint8Array(16);
+      window.crypto.getRandomValues(a);
+      return Array.from(a, function (b) { return b.toString(16).padStart(2, '0'); }).join('');
+    }
+  } catch (_) {}
+  return 'mail-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2) + '-' + Math.random().toString(36).slice(2);
+}
+
+function _mailGetAttempt(slot) {
+  return _mailSendAttempts.get(slot) || null;
+}
+
+function _mailSaveAttempts(slot, value) {
+  if (value) _mailSendAttempts.set(slot, value);
+  else _mailSendAttempts.delete(slot);
+}
+
+function _mailRequestId(slot, payload) {
+  const signature = JSON.stringify(payload);
+  const old = _mailGetAttempt(slot);
+  if (old && old.signature === signature) {
+    // Предыдущая попытка завершилась отказом сервера. Новый ручной запуск
+    // разрешаем только после подтверждения, чтобы не создавать дубли случайно.
+    if (old.failed) {
+      if (!window.confirm('Предыдущая отправка завершилась ошибкой. Проверьте переписку. Отправить сообщение ещё раз?')) return null;
+    } else {
+      return old.id;
+    }
+  }
+  const attempt = { id: _mailNewRequestId(), signature: signature, failed: false };
+  _mailSaveAttempts(slot, attempt);
+  return attempt.id;
+}
+
+// Отправляет ровно один POST. Возвращает успешный результат либо выбрасывает ошибку.
+async function _mailPostOnce(slot, path, payload) {
+  const id = _mailRequestId(slot, payload);
+  if (!id) {
+    const cancelled = new Error('Отправка отменена');
+    cancelled.cancelled = true;
+    throw cancelled;
+  }
+  const attempt = _mailGetAttempt(slot);
+  let r;
+  try {
+    r = await apiPost(path, Object.assign({}, payload, { client_request_id: id }));
+  } catch (e) {
+    throw new Error('Не удалось подтвердить отправку. Проверьте переписку; автоматического повтора не будет.');
+  }
+  if (r && r.ok && r.data && r.data.ok) {
+    _mailSaveAttempts(slot, null);
+    return r;
+  }
+  const d = (r && r.data) || {};
+  const status = r && r.status;
+  if (attempt && (status === 400 || (status === 502 && d.message && !d.pending))) {
+    attempt.failed = !d.pending;
+    _mailSaveAttempts(slot, attempt);
+  }
+  if (d.pending) {
+    throw new Error(d.message || 'Сообщение ещё отправляется. Проверьте переписку.');
+  }
+  throw new Error(d.message || (r && r.message) || 'Не удалось подтвердить отправку. Проверьте переписку.');
+}
+
+function _mailSyncReplySending(peer) {
+  if (state._mailPeer !== peer) return;
+  const pane = document.getElementById('mail-thread-pane');
+  const ta = document.getElementById('mail-reply-text');
+  const btn = document.getElementById('mail-reply-send');
+  const sending = _mailSendBusy.get('reply:' + peer);
+  if (ta) {
+    ta.disabled = !!sending;
+    if (sending) ta.value = sending.body;
+  }
+  if (btn) {
+    btn.disabled = !!sending;
+    btn.setAttribute('aria-busy', sending ? 'true' : 'false');
+    btn.title = sending ? 'Отправляется…' : 'Отправить';
+    btn.innerHTML = sending ? 'Отправляется…' : '<i class="ti ti-send"></i>';
+  }
+  let status = document.getElementById('mail-reply-sending');
+  if (sending && pane) {
+    if (!status) {
+      const form = ta && ta.parentElement;
+      if (form) {
+        status = document.createElement('div');
+        status.id = 'mail-reply-sending';
+        status.setAttribute('role', 'status');
+        status.style.cssText = 'position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);';
+        form.appendChild(status);
+      }
+    }
+    if (status) status.textContent = 'Отправляется…';
+  } else if (status) {
+    status.remove();
+  }
+}
+
 async function sendMailReply() {
   const peer = state._mailPeer;
   const ta = document.getElementById('mail-reply-text');
   if (!peer || !ta) return;
+  const slot = 'reply:' + peer;
+  if (_mailSendBusy.has(slot)) return;
   const body = (ta.value || '').trim();
   if (!body) return;
-  ta.disabled = true;
+  _mailSendBusy.set(slot, { body: body });
+  _mailSyncReplySending(peer);
   try {
-    const r = await apiPost('/api/mail/reply', { peer: peer, body: body });
-    if (r && r.ok) { ta.value = ''; showToast('Отправлено', 'success'); openMailThread(peer); loadMailMessenger(); }
-    else { showToast((r && r.data && r.data.message) || (r && r.message) || 'Не отправлено', 'error'); ta.disabled = false; }
-  } catch (e) { showToast('Ошибка отправки', 'error'); ta.disabled = false; }
+    await _mailPostOnce(slot, '/api/mail/reply', { peer: peer, body: body });
+    _mailSendBusy.delete(slot);
+    ta.value = '';
+    const current = document.getElementById('mail-reply-text');
+    if (current && state._mailPeer === peer) current.value = '';
+    _mailSyncReplySending(peer);
+    showToast('Отправлено', 'success');
+    if (state._mailPeer === peer) openMailThread(peer);
+    loadMailMessenger();
+  } catch (e) {
+    if (!e || !e.cancelled) showToast((e && e.message) || 'Ошибка отправки', 'error');
+  } finally {
+    _mailSendBusy.delete(slot);
+    _mailSyncReplySending(peer);
+  }
 }
+
+document.addEventListener('keydown', function (e) {
+  if (e.key !== 'Enter' && e.keyCode !== 13) return;
+  const t = e.target;
+  if (!t || !t.id) return;
+  let busy = false;
+  if (t.id === 'mail-reply-text' || t.id === 'mail-reply-send') {
+    busy = _mailSendBusy.has('reply:' + state._mailPeer);
+  } else if (t.id.indexOf('mail-compose-') === 0) {
+    busy = _mailSendBusy.has('compose');
+  } else if (t.id.indexOf('sm-') === 0) {
+    busy = _mailSendBusy.has('supplier-compose');
+  }
+  if (busy) {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  }
+}, true);
+
 
 // v2.45.696: привязка собеседника переписки к поставщику
 async function openMailBindSupplier(peer) {
@@ -10474,26 +10622,27 @@ function openSupplierMailModal(supplierId) {
 }
 
 async function sendSupplierMail() {
+  if (_mailSendBusy.has('supplier-compose')) return;
+  const modal = document.getElementById('supplier-mail-modal');
   const to = (document.getElementById('sm-to') || {}).value || '';
   const subject = (document.getElementById('sm-subject') || {}).value || '';
   const body = (document.getElementById('sm-body') || {}).value || '';
   if (!to.trim() || !body.trim()) { showToast('Заполните адрес и текст', 'error'); return; }
   const btn = document.getElementById('sm-send');
-  if (btn) { btn.disabled = true; btn.innerHTML = '<i class="ti ti-loader"></i> Отправляем…'; }
+  _mailSendBusy.set('supplier-compose', true);
+  const fields = ['sm-to', 'sm-subject', 'sm-body'].map(id => document.getElementById(id)).filter(Boolean);
+  fields.forEach(el => { el.disabled = true; });
+  if (btn) { btn.disabled = true; btn.setAttribute('aria-busy', 'true'); btn.innerHTML = '<i class="ti ti-loader"></i> Отправляется…'; }
   try {
-    const r = await apiPost('/api/mail/compose', { to: to.trim(), subject: subject.trim(), body: body });
-    const d = (r && r.data) || {};
-    if (r && r.ok && d.ok) {
-      showToast('Письмо отправлено', 'success');
-      const el = document.getElementById('supplier-mail-modal');
-      if (el) el.remove();
-    } else {
-      showToast(d.message || 'Не удалось отправить', 'error');
-      if (btn) { btn.disabled = false; btn.innerHTML = '<i class="ti ti-send"></i> Отправить'; }
-    }
+    await _mailPostOnce('supplier-compose', '/api/mail/compose', { to: to.trim(), subject: subject.trim(), body: body });
+    showToast('Письмо отправлено', 'success');
+    if (modal) modal.remove();
   } catch (e) {
-    showToast((e && e.message) ? e.message : 'Ошибка отправки', 'error');
-    if (btn) { btn.disabled = false; btn.innerHTML = '<i class="ti ti-send"></i> Отправить'; }
+    if (!e || !e.cancelled) showToast((e && e.message) ? e.message : 'Ошибка отправки', 'error');
+  } finally {
+    _mailSendBusy.delete('supplier-compose');
+    fields.forEach(el => { el.disabled = false; });
+    if (btn) { btn.disabled = false; btn.setAttribute('aria-busy', 'false'); btn.innerHTML = '<i class="ti ti-send"></i> Отправить'; }
   }
 }
 
@@ -19846,6 +19995,7 @@ const HELP_FAQ = [
 // Changelog — что нового, от свежего к старому
 // ВАЖНО: ПРИ КАЖДОМ РЕЛИЗЕ Atom CRM добавлять новую запись сюда — первой в массиве!
 const HELP_CHANGELOG = [
+  {version:'v2.46.360',date:'29.12.2026',title:'Почта и MAX: защита от повторной отправки',features:['Во время отправки кнопка блокируется и показывается «Отправляется…». Повторный запрос того же сообщения не отправляет письмо или сообщение MAX второй раз.']},
   {version:'v2.46.359',date:'29.12.2026',title:'Сводный заказ УТМ: материал комплекта и без названий заказчиков',features:['В сводной форме «Сводный заказ на изготовление корпусов УТМ» у каждого комплекта можно выбрать материал: AISI 304, чёрная сталь, оцинкованная сталь — тот же список, что в обычной форме «Изготовление корпусов». По умолчанию стоит текущий материал комплекта.','Выбранный материал попадает в заказ на изготовление, письмо поставщику, ведомость и папки архива по маркам стали.','В письме УТМ, теме, ведомостях, именах файлов архива и комментарии заказа поставщик видит только номер договора (например «27АГ», «28АГ»), без названия заказчика. Наша подпись «ООО «Атомус Групп»» остаётся.']},
   {version:'v2.46.358',date:'29.12.2026',title:'Почта и MAX: поиск по переписке',features:['Поиск по контактам, поставщикам, темам и тексту писем и сообщений MAX с выделением совпадений.','Исправлено отображение HTML-символов в письмах.']},
   {version:'v2.46.357',date:'29.12.2026',title:'Что закупить: одна строка на корпус УТМ',features:['Один корпус (обозначение СБ и сталь) показывается одной строкой с суммой комплектов, в колонке «Куда и сколько» — разбивка по договорам и складу.','Название строки берётся из сборочного чертежа корпуса, а если его нет — из каталога корпусов, без повтора обозначения.','Кнопка «Оформить» заказывает все комплекты строки одним заказом, строки заказа сохраняют привязку к каждому договору.','Значок «Есть на складе» считается от суммарного количества комплектов.']},

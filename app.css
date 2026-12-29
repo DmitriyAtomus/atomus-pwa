@@ -28253,6 +28253,8 @@ button.sc-chip, .sc-chip[onclick] { cursor: pointer; }
   .mo-row[data-ck-idx] .nm { flex: 1 1 120px; }
   .mo-row[data-ck-idx] .mo-ck-mat { order: 5; flex: 1 1 100%; margin-left: 0 !important; }
   .mo-row[data-ck-idx] .mo-ck-mat button { flex: 1; }
+}
+
 /* v2.46.358: поиск в переписке Почта и MAX */
 .mm-composebar.mm-searchbar { display: flex; align-items: center; gap: 8px; padding: 10px 10px 0; }
 .mm-searchbar .btn { width: auto; flex: 0 0 auto; white-space: nowrap; }
@@ -28279,3 +28281,8 @@ button.sc-chip, .sc-chip[onclick] { cursor: pointer; }
 @media (min-width: 769px) {
   #mail-conv-list { width: 380px !important; flex: 0 0 380px; }
 }
+
+/* v2.46.360: отправка сообщения */
+#mail-reply-send { flex: 0 0 auto; }
+#mail-reply-send[aria-busy="true"] { white-space: nowrap; font-size: 12px; padding: 8px 10px; }
+#mail-reply-text { min-width: 0; }

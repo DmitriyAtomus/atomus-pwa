@@ -13,7 +13,7 @@ test('из списка переписок можно написать пост�
 });
 
 test('новое письмо отправляется через общий почтовый канал и открывает диалог', () => {
-  assert.match(app, /apiPost\('\/api\/mail\/compose', \{ to: to, subject: subject, body: body \}\)/);
+  assert.match(app, /_mailPostOnce\('compose', '\/api\/mail\/compose', \{ to: to, subject: subject, body: body \}\)/);
   assert.match(app, /await loadMailMessenger\(\)/);
   assert.match(app, /await openMailThread\(to\)/);
 });
