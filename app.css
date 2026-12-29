@@ -28253,4 +28253,29 @@ button.sc-chip, .sc-chip[onclick] { cursor: pointer; }
   .mo-row[data-ck-idx] .nm { flex: 1 1 120px; }
   .mo-row[data-ck-idx] .mo-ck-mat { order: 5; flex: 1 1 100%; margin-left: 0 !important; }
   .mo-row[data-ck-idx] .mo-ck-mat button { flex: 1; }
+/* v2.46.358: поиск в переписке Почта и MAX */
+.mm-composebar.mm-searchbar { display: flex; align-items: center; gap: 8px; padding: 10px 10px 0; }
+.mm-searchbar .btn { width: auto; flex: 0 0 auto; white-space: nowrap; }
+.mm-search { position: relative; flex: 1; min-width: 0; display: flex; align-items: center; }
+.mm-search > i { position: absolute; left: 10px; color: var(--text-light); pointer-events: none; }
+.mm-search input { width: 100%; min-width: 0; box-sizing: border-box; height: 38px; padding: 7px 30px 7px 32px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text, inherit); font: inherit; font-size: 13px; }
+.mm-search input:focus { outline: 2px solid var(--brand); outline-offset: 1px; }
+.mm-search input::-webkit-search-cancel-button { -webkit-appearance: none; display: none; }
+.mm-search-clear { position: absolute; right: 4px; width: 26px; height: 28px; border: 0; background: transparent; color: var(--text-light); font-size: 19px; line-height: 1; cursor: pointer; }
+.mm-search-clear[hidden] { display: none; }
+.mm-prev.mm-search-snippet, .mm-row.unr .mm-prev.mm-search-snippet { white-space: normal; overflow-wrap: anywhere; line-height: 1.4; color: var(--text-mid); font-weight: 400; }
+.mm-search-field { color: var(--text-light); }
+.mm-search-count { padding: 7px 12px; font-size: 12px; color: var(--text-light); border-bottom: 1px solid var(--border); }
+.mm-hit { background: #ffe58a; color: #302600; border-radius: 2px; padding: 0 1px; }
+.mm-name-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 520px) {
+  .mm-composebar.mm-searchbar { gap: 6px; padding-left: 8px; padding-right: 8px; }
+  .mm-searchbar .btn { padding-left: 8px; padding-right: 8px; font-size: 12px; height: 38px; }
+  .mm-search input { font-size: 16px; }
+}
+.mm-searchbar > .btn { padding: 6px 8px; font-size: 12px; gap: 4px; height: 38px; }
+.mm-searchbar > .btn .ti { display: none; }
+.mm-search > i { left: 8px; }
+@media (min-width: 769px) {
+  #mail-conv-list { width: 380px !important; flex: 0 0 380px; }
 }
