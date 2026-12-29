@@ -12304,6 +12304,15 @@ function renderContractItemsBlock(contractId) {
         // v2.19.1: для свободного ввода — открыть форму редактирования позиции
         // v2.43.8: запоминаем return-context чтобы стрелка «Назад» возвращала
         // в карточку договора (а не на список продаж/моделей/комплектующих).
+        // v2.46.353: исходный текст договора остаётся подписью под названием модели.
+        let contractOriginalHtml = '';
+        if (it.model_id && it.model_display_name) {
+          displayName = it.model_display_name;
+          if (it.contract_name_differs) {
+            const original = it.contract_item_name != null ? it.contract_item_name : it.name;
+            contractOriginalHtml = '<div class="contract-original-name">По договору: ' + escapeHtml(original || '') + '</div>';
+          }
+        }
         let nameClickHandler = '';
         let nameLinkClass = '';
         if (it.sale_product_id) {
@@ -12389,6 +12398,7 @@ function renderContractItemsBlock(contractId) {
           '<div class="spec-item-no">' + (it.position_no || (idx + 1)) + '</div>' +
           '<div class="spec-item-body">' +
             '<div class="spec-item-name' + nameLinkClass + '"' + nameClickHandler + '>' + escapeHtml(displayName) + sourceTag + '</div>' +
+            contractOriginalHtml +
             ((typeChip || _sysChip || _altBadge || _boxChip) ? '<div class="spec-item-chips">' + typeChip + _sysChip + _altBadge + _boxChip + '</div>' : '') +
             ((_reservedBadge || _quickAction) ? '<div class="spec-item-status">' + _reservedBadge + _quickAction + '</div>' : '') +
             '<div class="spec-item-meta">' + meta + '</div>' +
