@@ -17091,7 +17091,7 @@ function renderSupplyOrderDetail(o) {
     return text.split('\n').map(l => l.replace(/\s+$/, '')).join('\n').trim();
   }
   function supplyOrderItemVisibleComment(comment) {
-    return String(comment || '').replace(/^\s*wtb:ci=\d+\s*(?:·\s*)?/, '').trim();
+    return String(comment || '').replace(/^\s*wtb:ci=\d+\s*(?:·\s*)?/, '').replace(/^\s*wtb:split=\d+\s*(?:·\s*)?/, '').trim();
   }
   const container = document.getElementById('sup-ord-detail');
   const canManage = canManageSupply();
@@ -17382,6 +17382,8 @@ function renderSupplyOrderDetail(o) {
         '</div>' +
         '<div class="oi-total">' + totalLine + '</div>' +
         (canEdit && o.status === 'draft' ? '<div class="oi-actions"><button class="btn-icon-warning" onclick="removeOrderItem(' + oi.id + ')" title="Убрать"><i class="ti ti-x"></i></button></div>' : '') +
+        (canManage && !['received', 'closed', 'cancelled'].includes(o.status) && !(oi.received_qty > 0)
+          ? '<div class="oi-actions"><button type="button" class="btn btn-secondary btn-small" data-alloc-open="' + oi.id + '" onclick="openLineAllocation(' + oi.id + ', ' + o.id + ')">Распределить по строкам договора</button></div>' : '') +
         '</div>';
     });
     html += '</div>';
@@ -19682,6 +19684,7 @@ const HELP_FAQ = [
 // Changelog — что нового, от свежего к старому
 // ВАЖНО: ПРИ КАЖДОМ РЕЛИЗЕ Atom CRM добавлять новую запись сюда — первой в массиве!
 const HELP_CHANGELOG = [
+  {version:'v2.46.356',date:'29.12.2026',title:'Заказ поставщику: распределить строку по строкам договора',features:['В карточке заказа у строки есть действие «Распределить по строкам договора». Строку можно разделить между несколькими строками договора того же товара или целиком перепривязать, в том числе в уже отправленном или оплаченном заказе.','Сумма количеств должна совпадать с количеством строки. Цена, сумма заказа, приёмка и склад не меняются. Если по строке уже есть приёмка, распределение запрещено с объяснением.', 'Значок «Есть на складе» у комплекта УТМ в «Что закупить» показывается, только если склада хватает на все детали на нужное число комплектов.'],},
   {version:'v2.46.355',date:'29.12.2026',title:'Что закупить: общий заказ на несколько строк, черновики, счета без строк, корпус NG',features:['Если один заказ привязан к нескольким строкам договора, излишек строки заказа сверх потребности помеченной строки закрывает другие привязанные строки того же товара (ORD-588: насос, ci 238 и ci 203).','Строка, которую целиком закрывает черновик заказа, показывается «В черновике», а в колонке «Купить» — сколько ещё нужно заказать (to_order).','Счета без строк заказа учитываются по позициям счёта: однозначное совпадение идёт «в пути», неоднозначное или без количества — пометка, без автозачёта.','Корпус для «НВП 043M NG» выбирается по обозначению детали из названия карточки и по токенам модели, включая NG: AG-46, а не AG-16.']},
   {version:'v2.46.354',date:'29.12.2026',title:'Снабжение (УТМ): карточка сводного заказа — комплекты по корпусу и договору',features:['Если один корпус заказан несколькими комплектами под разные договоры (например AG-38: 27АГ ×2 и 28АГ ×6), карточка заказа показывает их отдельными карточками «корпус + договор». Детали распределяются по своим строкам без двойного счёта, недостача считается по каждой группе.','Деталь корпуса с пустым обозначением в базе корпусов (например AG-12.000.02 «Уголок» в AG-21) сопоставляется со строкой заказа по связи строки с деталью (part_id), а обозначение показывается из названия детали. Такая деталь больше не попадает в «Прочее / вне комплекта».','Заказ на изготовление, скрытый из архива «Изготовления корпусов», больше не переводит карточку заказа снабжения на группировку по каталогу: используется сохранённый снимок состава (ORD-591 снова 4 корпуса, 11 комплектов, 126 шт.).','Смена «Куда» на карточке меняет назначение только выбранной группы корпуса и договора.']},
   {version:'v2.46.353',date:'29.12.2026',title:'Договоры: название привязанной модели в спецификации и «Что закупить»',features:['В «Что закупить» и в спецификации договора для строки с привязанной моделью показывается артикул и название модели. Если исходное название в договоре отличается, под ним выводится подпись «По договору: …». Исходный текст договора сохраняется.']},
@@ -30944,4 +30947,100 @@ async function payListMarkPaid(kind, id, btn) {
     showToast('Ошибка сети', 'error');
     if (btn) btn.disabled = false;
   }
+}
+
+
+// v2.46.356: «Распределить по строкам договора» — разделить или перепривязать
+// строку заказа, в том числе уже отправленного или оплаченного.
+let _lineAlloc = null;
+async function openLineAllocation(orderItemId, orderId) {
+  let data;
+  try {
+    data = await apiGet('/api/supply-orders/items/' + orderItemId + '/allocation');
+  } catch (e) {
+    showToast('Не удалось загрузить распределение строки', 'error');
+    return;
+  }
+  if (data && data.message && !data.candidates) {
+    showToast(data.message, 'error');
+    return;
+  }
+  _lineAlloc = { orderItemId: orderItemId, orderId: orderId, data: data };
+  renderLineAllocation();
+}
+function closeLineAllocation() {
+  const el = document.getElementById('line-alloc-modal');
+  if (el) el.remove();
+  _lineAlloc = null;
+}
+function renderLineAllocation() {
+  closeLineAllocationKeepState();
+  const d = _lineAlloc.data;
+  const fmt = (n) => String(Math.round(Number(n || 0) * 1000) / 1000).replace('.', ',');
+  const rows = (d.candidates || []).map(c => {
+    const val = c.current_qty > 0 ? c.current_qty : '';
+    return '<label class="line-alloc-row" style="display:flex;gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--border);">' +
+      '<span style="flex:1;min-width:0;"><b>' + escapeHtml(c.contract_number || '') + '</b> · поз. ' + escapeHtml(String(c.position_no || '')) +
+      '<br><span style="font-size:12.5px;">' + escapeHtml(c.name || '') + '</span>' +
+      '<br><span style="font-size:12px;color:var(--text-light);">нужно ' + fmt(c.need_qty) + ' ' + escapeHtml(c.unit || '') +
+      (c.linked_to_order ? ' · привязана к этому заказу' : '') + '</span></span>' +
+      '<input type="number" min="0" step="any" inputmode="decimal" data-alloc-ci="' + c.contract_item_id + '" value="' + val + '" ' +
+      'style="width:84px;padding:6px 8px;border:1px solid var(--border);border-radius:8px;" oninput="updateLineAllocationSum()">' +
+      '</label>';
+  }).join('') || '<div style="padding:8px 0;color:var(--text-light);">Подходящих строк договора того же товара нет.</div>';
+  const blocked = d.blocked_reason ? '<div class="line-alloc-blocked" style="background:#FEE2E2;color:#9A3412;border-radius:8px;padding:8px 10px;margin:8px 0;">' + escapeHtml(d.blocked_reason) + '</div>' : '';
+  const wrap = document.createElement('div');
+  wrap.id = 'line-alloc-modal';
+  wrap.setAttribute('role', 'dialog');
+  wrap.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,.45);z-index:10050;display:flex;align-items:center;justify-content:center;padding:12px;';
+  wrap.innerHTML = '<div style="background:var(--bg,#fff);color:var(--text,#0f172a);width:min(560px,100%);max-height:92vh;overflow:auto;border-radius:14px;padding:16px;box-shadow:0 20px 50px rgba(0,0,0,.25);">' +
+    '<div style="display:flex;justify-content:space-between;gap:8px;align-items:center;"><b>Распределить по строкам договора</b>' +
+    '<button type="button" class="btn-icon" onclick="closeLineAllocation()" aria-label="Закрыть">×</button></div>' +
+    '<div style="font-size:13px;margin-top:6px;">' + escapeHtml(d.order_label || '') + ' · ' + escapeHtml(d.item_name || '') + '</div>' +
+    '<div style="font-size:13px;margin-top:2px;">Количество строки: <b data-alloc-total>' + fmt(d.qty) + '</b>. Цена, сумма заказа, приёмка и склад не меняются.</div>' +
+    blocked + '<div style="margin-top:8px;">' + rows + '</div>' +
+    '<div style="margin-top:10px;font-size:13px;" data-alloc-sum></div>' +
+    '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px;">' +
+    '<button type="button" class="btn btn-secondary" onclick="closeLineAllocation()">Отмена</button>' +
+    '<button type="button" class="btn btn-primary" data-alloc-save onclick="saveLineAllocation()"' + (d.can_allocate ? '' : ' disabled') + '>Сохранить</button>' +
+    '</div></div>';
+  document.body.appendChild(wrap);
+  updateLineAllocationSum();
+}
+function closeLineAllocationKeepState() {
+  const el = document.getElementById('line-alloc-modal');
+  if (el) el.remove();
+}
+function lineAllocationEntries() {
+  return Array.from(document.querySelectorAll('#line-alloc-modal [data-alloc-ci]')).map(inp => ({
+    contract_item_id: Number(inp.getAttribute('data-alloc-ci')),
+    qty: Number(String(inp.value || '0').replace(',', '.')),
+  })).filter(x => x.qty > 0);
+}
+function updateLineAllocationSum() {
+  if (!_lineAlloc) return;
+  const sum = lineAllocationEntries().reduce((a, x) => a + x.qty, 0);
+  const total = Number(_lineAlloc.data.qty || 0);
+  const el = document.querySelector('#line-alloc-modal [data-alloc-sum]');
+  const ok = Math.abs(sum - total) < 1e-6;
+  if (el) {
+    el.textContent = 'Распределено ' + String(Math.round(sum * 1000) / 1000).replace('.', ',') + ' из ' + String(Math.round(total * 1000) / 1000).replace('.', ',') +
+      (ok ? '' : ' — сумма должна совпадать с количеством строки');
+    el.style.color = ok ? '#15803D' : '#9A3412';
+  }
+  const btn = document.querySelector('#line-alloc-modal [data-alloc-save]');
+  if (btn) btn.disabled = !ok || !_lineAlloc.data.can_allocate;
+}
+async function saveLineAllocation() {
+  if (!_lineAlloc) return;
+  const orderId = _lineAlloc.orderId;
+  const resp = await apiPost('/api/supply-orders/items/' + _lineAlloc.orderItemId + '/allocation', { allocations: lineAllocationEntries() });
+  const res = (resp && resp.data) || {};
+  if (!resp || !resp.ok) {
+    showToast(res.message || 'Не удалось сохранить распределение', 'error');
+    return;
+  }
+  showToast(res.changed === false ? 'Распределение уже такое' : 'Строка распределена по строкам договора', 'success');
+  closeLineAllocation();
+  if (orderId) openSupplyOrder(orderId);
 }
