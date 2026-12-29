@@ -36,8 +36,8 @@ test('форма «Уже заказали» отправляет ручное �
   assert.match(recorded, /create_items: invoice && invoice\.flexCreate/);
 });
 
-test('версия v2.46.353', () => {
-  assert.equal(JSON.parse(fs.readFileSync(path.join(__dirname, '../version.json'), 'utf8')).version, 'v2.46.353');
-  assert.match(fs.readFileSync(path.join(__dirname, '../sw.js'), 'utf8'), /atomus-v2\.46\.353/);
-  assert.match(fs.readFileSync(path.join(__dirname, '../app-1.js'), 'utf8'), /APP_VERSION = "v2\.46\.353"/);
+test('версия v2.46.354', () => {
+  assert.equal(JSON.parse(fs.readFileSync(path.join(__dirname, '../version.json'), 'utf8')).version, 'v2.46.354');
+  assert.match(fs.readFileSync(path.join(__dirname, '../sw.js'), 'utf8'), /atomus-v2\.46\.354/);
+  assert.match(fs.readFileSync(path.join(__dirname, '../app-1.js'), 'utf8'), /APP_VERSION = "v2\.46\.354"/);
 });

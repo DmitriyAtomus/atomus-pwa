@@ -128,7 +128,7 @@ test('v2.46.351: orderChainHtml для УТМ рендерит карточки 
   assert.match(html, /Итого: 10 шт\. AG-06 \+ 2 шт\. AG-05 \+ 66 шт\. AG-10 \+ 48 шт\. AG-15/);
   assert.match(html, /126 шт\./);
   // Смена Куда на весь корпус
-  assert.match(html, /scMfgOpenHousingDest\(591,5\)/);
+  assert.match(html, /scMfgOpenHousingDest\(591,5[,)]/);
 });
 
 test('v2.46.351: недостача, излишки и неоднозначность отображаются корректно', () => {
@@ -168,9 +168,9 @@ test('v2.46.351: обычный (не УТМ) заказ остаётся пло
 
 test('v2.46.351: версия согласована во всех файлах фронта и sw.js цел', () => {
   const vj = JSON.parse(fs.readFileSync(path.join(ROOT, 'version.json'), 'utf8'));
-  assert.equal(vj.version, 'v2.46.353');
+  assert.equal(vj.version, 'v2.46.354');
   assert.equal(vj.date, '29.12.2026');
-  assert.match(fs.readFileSync(path.join(ROOT, 'app-1.js'), 'utf8'), /APP_VERSION = "v2.46.353"/);
-  assert.match(fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8'), /atomus-v2\.46\.353/);
-  assert.match(fs.readFileSync(path.join(ROOT, 'app-3.js'), 'utf8'), /version:'v2\.46\.353'/);
+  assert.match(fs.readFileSync(path.join(ROOT, 'app-1.js'), 'utf8'), /APP_VERSION = "v2.46.354"/);
+  assert.match(fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8'), /atomus-v2\.46\.354/);
+  assert.match(fs.readFileSync(path.join(ROOT, 'app-3.js'), 'utf8'), /version:'v2\.46\.354'/);
 });

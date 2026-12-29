@@ -1375,18 +1375,24 @@
     return many;
   }
 
-  function _scMfgIsOpen(orderId, itemId) {
-    const map = _scMfgCollapsed[Number(orderId)];
-    if (!map) return true;
-    return !map[Number(itemId)];
+  // v2.46.354: карточка = группа «корпус + сталь + назначение» (group_key), а не только корпус.
+  function _scMfgKey(card) {
+    return card && card.group_key ? String(card.group_key) : String(Number(card && card.item_id));
   }
 
-  root.scMfgToggleCard = function (orderId, itemId) {
-    const oid = Number(orderId), iid = Number(itemId);
+  function _scMfgIsOpen(orderId, key) {
+    const map = _scMfgCollapsed[Number(orderId)];
+    if (!map) return true;
+    return !map[String(key)];
+  }
+
+  root.scMfgToggleCard = function (orderId, key) {
+    const oid = Number(orderId), k = String(key);
     const map = (_scMfgCollapsed[oid] = _scMfgCollapsed[oid] || {});
-    map[iid] = !map[iid];
-    const card = document.querySelector('.sc-mfg-card[data-mfg-order="' + oid + '"][data-mfg-item="' + iid + '"]');
-    if (card) card.classList.toggle('open', !map[iid]);
+    map[k] = !map[k];
+    document.querySelectorAll('.sc-mfg-card[data-mfg-order="' + oid + '"]').forEach(card => {
+      if (card.getAttribute('data-mfg-key') === k) card.classList.toggle('open', !map[k]);
+    });
   };
 
   root.scMfgToggleAll = function (orderId, open) {
@@ -1394,17 +1400,20 @@
     const map = (_scMfgCollapsed[oid] = _scMfgCollapsed[oid] || {});
     const cards = document.querySelectorAll('.sc-mfg-card[data-mfg-order="' + oid + '"]');
     cards.forEach(c => {
-      const iid = Number(c.getAttribute('data-mfg-item'));
-      map[iid] = !open;
+      const k = c.getAttribute('data-mfg-key') || String(Number(c.getAttribute('data-mfg-item')));
+      map[k] = !open;
       c.classList.toggle('open', !!open);
     });
   };
 
-  root.scMfgOpenHousingDest = async function (orderId, mfgItemId) {
+  root.scMfgOpenHousingDest = async function (orderId, mfgItemId, groupKey) {
     const oid = Number(orderId), iid = Number(mfgItemId);
     const cached = _scMfgOrderCache[oid];
     const mh = cached && cached.mfg_housings;
-    const h = mh && (mh.housings || []).find(x => Number(x.item_id) === iid);
+    const list0 = (mh && mh.housings) || [];
+    const h = groupKey
+      ? list0.find(x => String(x.group_key || '') === String(groupKey))
+      : list0.find(x => Number(x.item_id) === iid);
     if (!h) return;
     const list = await scContracts();
     const old = document.getElementById('sc-dest-modal'); if (old) old.remove();
@@ -1441,6 +1450,7 @@
       const btn = document.getElementById('scdp-save'); btn.disabled = true;
       const r = await root.apiPost('/api/supply-orders/' + oid + '/mfg-housing-dest', {
         mfg_item_id: iid, dest_type: dt, contract_id: cid, split_shared: true,
+        group_key: h.group_key || undefined,
       });
       btn.disabled = false;
       if (!r || !r.ok) {
@@ -1509,7 +1519,8 @@
     // Карточки корпусов
     h += '<div class="sc-mfg-cards">';
     for (const c of housings) {
-      const isOpen = _scMfgIsOpen(o.id, c.item_id);
+      const cardKey = _scMfgKey(c);
+      const isOpen = _scMfgIsOpen(o.id, cardKey);
       const statusBadge = c.status === 'complete'
         ? '<span class="sc-mfg-badge ok">✓ Полный комплект</span>'
         : (c.status === 'missing'
@@ -1518,7 +1529,7 @@
 
       const destChip = '<button type="button" class="sc-mfg-dest-btn' + (c.dest_type ? '' : ' empty') + '" ' +
         'title="Изменить «Куда» для всего корпуса ' + esc(c.short_code) + '" ' +
-        'onclick="event.stopPropagation();scMfgOpenHousingDest(' + Number(o.id) + ',' + Number(c.item_id) + ')">' +
+        'onclick="event.stopPropagation();scMfgOpenHousingDest(' + Number(o.id) + ',' + Number(c.item_id) + ',\'' + esc(cardKey).replace(/'/g, '') + '\')">' +
         '<i class="ti ti-map-pin"></i> ' + esc(c.destination_label || 'Не назначено') + '</button>';
 
       const subParts = [
@@ -1529,8 +1540,8 @@
       ].filter(Boolean).join(' · ');
 
       h += '<div class="sc-mfg-card' + (isOpen ? ' open' : '') + (c.status !== 'complete' ? ' has-issue' : '') + '" ' +
-        'data-mfg-order="' + Number(o.id) + '" data-mfg-item="' + Number(c.item_id) + '">' +
-        '<div class="sc-mfg-card-head" role="button" tabindex="0" onclick="scMfgToggleCard(' + Number(o.id) + ',' + Number(c.item_id) + ')">' +
+        'data-mfg-order="' + Number(o.id) + '" data-mfg-item="' + Number(c.item_id) + '" data-mfg-key="' + esc(cardKey) + '">' +
+        '<div class="sc-mfg-card-head" role="button" tabindex="0" onclick="scMfgToggleCard(' + Number(o.id) + ',\'' + esc(cardKey).replace(/'/g, '') + '\')">' +
           '<span class="sc-mfg-chev"><i class="ti ti-chevron-down"></i></span>' +
           '<div class="sc-mfg-card-main">' +
             '<div class="sc-mfg-card-title">' +
