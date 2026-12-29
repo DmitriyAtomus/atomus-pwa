@@ -1179,23 +1179,67 @@
     return list;
   }
   function utmKitTitle(k) {
-    var nm = String(k.name || '').trim();
-    var prod = String(k.product_name || '').trim();
-    if (nm && prod && prod !== nm && nm.toLowerCase().indexOf(prod.toLowerCase()) < 0) {
-      return nm + ' (' + prod + ')';
+    // v2.46.357: название со сборочного чертежа или корпуса (mfg), не из позиции договора.
+    var des = String(k.designation || '').trim();
+    var nm = String(k.display_name || k.name || '').trim();
+    if (des && nm) {
+      var rest = nm;
+      var lead = /^(?:AG|АГ|AГ|АG)-\d+(?:[.\-][A-Za-zА-Яа-яЁё0-9]+)*/i;
+      while (rest) {
+        if (rest.toLowerCase().indexOf(des.toLowerCase()) === 0 &&
+            (rest.length === des.length || /[\s,:;]/.test(rest.charAt(des.length)))) {
+          rest = rest.slice(des.length);
+        } else {
+          var m = rest.match(lead);
+          if (!m) break;
+          var after = rest.slice(m[0].length);
+          if (after && !/^[\s,:;]/.test(after)) break;
+          rest = after;
+        }
+        rest = rest.replace(/^[\s,:;—–-]+/, '');
+      }
+      return rest ? des + ' ' + rest : des;
     }
-    return nm || prod || ('Корпус ' + (k.designation || ''));
+    return nm || des || ('Корпус ' + des);
+  }
+  function utmDestinationsHtml(k) {
+    var dests = Array.isArray(k.destinations) ? k.destinations : [];
+    if (!dests.length) return utmDestChipHtml(k);
+    return dests.map(function (d) {
+      var stock = d.destination_type === 'stock' || !d.contract_id;
+      var lbl = stock ? 'Склад' : (d.destination_label || d.contract_number || 'Договор');
+      var qty = d.kits_count || (dests.length === 1 ? k.kits_count : 0) || 1;
+      return '<span class="utm-dest-chip' + (stock ? ' stock' : '') + '">' + _esc(lbl + ' — ' + fmt(qty)) + '</span>';
+    }).join(' ');
   }
   function utmDestChipHtml(k) {
     var isStock = (k.destination_type === 'stock') || (!k.contract_id && String(k.destination_label || '').toLowerCase() === 'склад');
     if (isStock) return '<span class="utm-dest-chip stock">Склад</span>';
     var lbl = k.destination_label || k.contract_number || 'Договор';
-    var suffix = (lbl.indexOf('компл.') >= 0) ? '' : (' (' + fmt(k.kits_count || 1) + ' компл.)');
-    return '<span class="utm-dest-chip">' + _esc(lbl + suffix) + '</span>';
+    return '<span class="utm-dest-chip">' + _esc(lbl + ' — ' + fmt(k.kits_count || 1)) + '</span>';
   }
   function buildUtmOrderPayload(kits) {
     var mode = st.utm.mode === 'missing' ? 'missing' : 'full';
-    return (kits || []).map(function (k) {
+    // v2.46.357: строка корпуса с несколькими назначениями уходит в заказ отдельным
+    // комплектом на каждый договор/склад, чтобы строки сохранили wtb:ci и dest_contract.
+    var expanded = [];
+    (kits || []).forEach(function (k) {
+      var dests = Array.isArray(k.destinations) ? k.destinations : [];
+      if (dests.length < 2) { expanded.push(k); return; }
+      dests.forEach(function (d) {
+        expanded.push(Object.assign({}, k, {
+          parts: d.parts || [],
+          kits_count: d.kits_count,
+          destination_type: d.destination_type,
+          contract_id: d.contract_id,
+          contract_number: d.contract_number,
+          destination_label: d.destination_label,
+          contract_item_ids: d.contract_item_ids || [],
+          primary_contract_item_id: d.primary_contract_item_id || null
+        }));
+      });
+    });
+    return expanded.map(function (k) {
       var positions = (k.parts || []).map(function (p) {
         var qty = mode === 'missing' ? Number(p.missing_qty || 0) : Number(p.full_kit_qty || 0);
         return {
@@ -1312,7 +1356,7 @@
           '<b class="utm-bhead-title">УТМ · корпуса целыми комплектами</b>' +
           '<span class="utm-pill blue">' + _esc(utmKitCountText(kits.length)) + '</span>' +
         '</div>' +
-        '<div class="utm-bhead-sub">Группировка по корпусу, марке стали и назначению — разные стали не смешиваются</div>' +
+        '<div class="utm-bhead-sub">Одна строка на корпус и марку стали, договоры — в колонке «Куда и сколько» — разные стали не смешиваются</div>' +
       '</div>' +
       '<div class="utm-bhead-right">' +
         '<span class="utm-sup-chip">Поставщик: <b>УТМ</b></span>' +
@@ -1345,7 +1389,7 @@
         '</div>' +
         '<div class="utm-col-dest">' +
           '<div class="utm-qty">' + fmt(k.kits_count || 1) + '&nbsp;компл. <span class="d">· ' + fmt(pcs) + '&nbsp;дет.</span></div>' +
-          '<div class="utm-dest">' + utmDestChipHtml(k) + '</div>' +
+          '<div class="utm-dest">' + utmDestinationsHtml(k) + '</div>' +
         '</div>' +
         '<div class="utm-files">' +
           '<span class="utm-f ' + (k.dxf_count ? 'dxf' : 'miss') + '">DXF ' + (k.dxf_count ? '✓' : '—') + '</span>' +
