@@ -24,7 +24,8 @@ function mail() {
         .replaceAll('"', '&quot;');
     },
   };
-  const code = section('function _mailPrettyText(body)', 'function _mailSplitBody(body)');
+  const code = section('function _mailEsc(value)', 'function _mailHighlight(value)') +
+    section('function _mailPrettyText(body)', 'function _mailSplitBody(body)');
   vm.runInNewContext(`${code}\nthis.pretty = _mailPrettyText; this.html = _mailBodyHtml;`, context);
   return context;
 }
