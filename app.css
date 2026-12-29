@@ -28223,7 +28223,12 @@ button.sc-chip, .sc-chip[onclick] { cursor: pointer; }
 }
 
 .mfg-mail-html{overflow-x:auto;}
-.mfg-mail-html table{min-width:640px;}
+.mfg-mail-html table{min-width:0;}
 @media (max-width:700px){
   .mfg-mail-html table{min-width:560px;}
+}
+
+@media (max-width:520px){
+  .mfg-mail-html table{width:100%;min-width:0;table-layout:fixed;font-size:11px;}
+  .mfg-mail-html th,.mfg-mail-html td{padding:4px 3px;overflow-wrap:anywhere;}
 }
