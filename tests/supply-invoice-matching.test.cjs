@@ -1,4 +1,4 @@
-// v2.46.349: панель авто- и ручного сопоставления строк счёта со строками заказа (цены с НДС, без дублей).
+// v2.46.350: панель авто- и ручного сопоставления строк счёта со строками заказа (цены с НДС, без дублей).
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -7,13 +7,13 @@ const path = require('node:path');
 const ROOT = path.join(__dirname, '..');
 const sc = require('../supply-chain.js');
 
-test('v2.46.349: бейдж НДС корректно отражает все 3 режима', () => {
+test('v2.46.350: бейдж НДС корректно отражает все 3 режима', () => {
   assert.match(sc.scVatBadgeText({ mode: 'on_top', rate: 22 }), /НДС 22%.*пересчитан/i);
   assert.match(sc.scVatBadgeText({ mode: 'included', rate: 20 }), /В т.ч. НДС 20%/i);
   assert.equal(sc.scVatBadgeText({ mode: 'no_vat', rate: 0 }), 'Без НДС');
 });
 
-test('v2.46.349: scInvMatchHtml рендерит блок ручного сопоставления и сводку автосопоставленных', () => {
+test('v2.46.350: scInvMatchHtml рендерит блок ручного сопоставления и сводку автосопоставленных', () => {
   const data = {
     vat: { mode: 'on_top', factor: 1.22, rate: 22 },
     order_items: [
@@ -60,7 +60,7 @@ test('v2.46.349: scInvMatchHtml рендерит блок ручного соп�
   assert.match(html, /scInvMatchRemap\(590,0\)/);
 });
 
-test('v2.46.349: scBuildInvMatchLines собирает match / add_new / skip без дублей', () => {
+test('v2.46.350: scBuildInvMatchLines собирает match / add_new / skip без дублей', () => {
   const payload = sc.scBuildInvMatchLines([
     { idx: 1, selection: 'oi:911', price: '67083.23', force: false },
     { idx: 2, selection: 'add_new', price: '1830', cat_item_id: null, force: false },
@@ -75,11 +75,11 @@ test('v2.46.349: scBuildInvMatchLines собирает match / add_new / skip б
   ]);
 });
 
-test('v2.46.349: версия согласована во всех файлах фронта', () => {
+test('v2.46.350: версия согласована во всех файлах фронта', () => {
   const vj = JSON.parse(fs.readFileSync(path.join(ROOT, 'version.json'), 'utf8'));
-  assert.equal(vj.version, 'v2.46.349');
-  assert.equal(vj.date, '28.12.2026');
-  assert.match(fs.readFileSync(path.join(ROOT, 'app-1.js'), 'utf8'), /APP_VERSION = "v2.46.349"/);
-  assert.match(fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8'), /atomus-v2.46.349/);
-  assert.match(fs.readFileSync(path.join(ROOT, 'app-3.js'), 'utf8'), /version:'v2.46.349'/);
+  assert.equal(vj.version, 'v2.46.350');
+  assert.equal(vj.date, '29.12.2026');
+  assert.match(fs.readFileSync(path.join(ROOT, 'app-1.js'), 'utf8'), /APP_VERSION = "v2.46.350"/);
+  assert.match(fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8'), /atomus-v2.46.350/);
+  assert.match(fs.readFileSync(path.join(ROOT, 'app-3.js'), 'utf8'), /version:'v2.46.350'/);
 });
