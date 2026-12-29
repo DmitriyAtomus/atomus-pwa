@@ -1360,6 +1360,278 @@
   const post = (p, b) => root.scPost(p, b);
   const reload = () => { try { if (typeof cache !== 'undefined') cache.supplyOrders = null; } catch (_) {} root.loadSupplyOrderDetail(); };
 
+
+  // ===== v2.46.350: Группировка деталей гибки УТМ по корпусам в карточке заказа =====
+  const _scMfgCollapsed = {};
+  const _scMfgOrderCache = {};
+
+  function _ruPlural(n, one, few, many) {
+    const abs = Math.abs(Math.trunc(Number(n) || 0)) % 100;
+    const last = abs % 10;
+    if (abs >= 11 && abs <= 19) return many;
+    if (last === 1) return one;
+    if (last >= 2 && last <= 4) return few;
+    return many;
+  }
+
+  function _scMfgIsOpen(orderId, itemId) {
+    const map = _scMfgCollapsed[Number(orderId)];
+    if (!map) return true;
+    return !map[Number(itemId)];
+  }
+
+  root.scMfgToggleCard = function (orderId, itemId) {
+    const oid = Number(orderId), iid = Number(itemId);
+    const map = (_scMfgCollapsed[oid] = _scMfgCollapsed[oid] || {});
+    map[iid] = !map[iid];
+    const card = document.querySelector('.sc-mfg-card[data-mfg-order="' + oid + '"][data-mfg-item="' + iid + '"]');
+    if (card) card.classList.toggle('open', !map[iid]);
+  };
+
+  root.scMfgToggleAll = function (orderId, open) {
+    const oid = Number(orderId);
+    const map = (_scMfgCollapsed[oid] = _scMfgCollapsed[oid] || {});
+    const cards = document.querySelectorAll('.sc-mfg-card[data-mfg-order="' + oid + '"]');
+    cards.forEach(c => {
+      const iid = Number(c.getAttribute('data-mfg-item'));
+      map[iid] = !open;
+      c.classList.toggle('open', !!open);
+    });
+  };
+
+  root.scMfgOpenHousingDest = async function (orderId, mfgItemId) {
+    const oid = Number(orderId), iid = Number(mfgItemId);
+    const cached = _scMfgOrderCache[oid];
+    const mh = cached && cached.mfg_housings;
+    const h = mh && (mh.housings || []).find(x => Number(x.item_id) === iid);
+    if (!h) return;
+    const list = await scContracts();
+    const old = document.getElementById('sc-dest-modal'); if (old) old.remove();
+    const ov = document.createElement('div');
+    ov.id = 'sc-dest-modal'; ov.className = 'modal-overlay visible';
+    ov.onclick = e => { if (e.target === ov) ov.remove(); };
+    const startType = SC_DESTS.some(d => d[0] === h.dest_type) ? h.dest_type : 'contract';
+    const sharedCnt = (h.shared_order_item_ids || []).length;
+    const sharedWarn = sharedCnt
+      ? '<div class="sc-mfg-split-warn"><i class="ti ti-alert-triangle"></i> <div>У корпуса <b>' + esc(h.short_code) + '</b> есть <b>' + sharedCnt + '</b> ' +
+        _ruPlural(sharedCnt, 'общая строка', 'общих строки', 'общих строк') + ' с <b>' + esc((h.shared_with_codes || []).join(', ')) + '</b>. ' +
+        'При сохранении эти строки будут разделены — назначение ' + esc((h.shared_with_codes || []).join(', ')) + ' останется без изменений.</div></div>'
+      : '';
+    ov.innerHTML = '<div class="modal" style="max-width:480px;" onclick="event.stopPropagation()">' +
+      '<div class="modal-header"><h3><i class="ti ti-map-pin"></i> Куда · Корпус ' + esc(h.short_code) + ' (' + Number(h.kits_count) + ' компл.)</h3>' +
+      '<button class="icon-btn" onclick="document.getElementById(\'sc-dest-modal\').remove()"><i class="ti ti-x"></i></button></div>' +
+      '<div class="modal-body">' +
+      '<div class="sc-sub" style="margin-bottom:8px;">' + esc(h.designation || '') + (h.name ? ' — ' + esc(h.name) : '') + ' · назначение применяется сразу ко всему корпусу</div>' +
+      sharedWarn +
+      scDestSegHtml('scdp', startType) +
+      '<select id="scdp-contract" class="sc-select" style="margin-top:10px;' + (startType === 'contract' ? '' : 'display:none;') + '">' + scContractOptionsHtml(list, h.dest_contract_id || null) + '</select>' +
+      '<div id="scdp-err" class="sc-err" style="display:none;"></div></div>' +
+      '<div class="modal-footer" style="display:flex;gap:8px;justify-content:flex-end;">' +
+        '<button class="btn btn-secondary" onclick="document.getElementById(\'sc-dest-modal\').remove()">Отмена</button>' +
+        '<button class="btn btn-primary" id="scdp-save"><i class="ti ti-check"></i> ' + (sharedCnt ? 'Разделить и сохранить' : 'Сохранить') + '</button></div></div>';
+    document.body.appendChild(ov);
+    const seg = document.getElementById('scdp'); if (seg) seg.setAttribute('data-value', startType);
+    root._scOnSeg_scdp = v => { const sel = document.getElementById('scdp-contract'); if (sel) sel.style.display = v === 'contract' ? '' : 'none'; };
+    document.getElementById('scdp-save').onclick = async () => {
+      const err = document.getElementById('scdp-err');
+      const dt = scSegValue('scdp') || 'contract';
+      const cid = dt === 'contract' ? Number((document.getElementById('scdp-contract') || {}).value || 0) : null;
+      if (dt === 'contract' && !cid) { err.style.display = ''; err.textContent = 'Выберите договор'; return; }
+      const btn = document.getElementById('scdp-save'); btn.disabled = true;
+      const r = await root.apiPost('/api/supply-orders/' + oid + '/mfg-housing-dest', {
+        mfg_item_id: iid, dest_type: dt, contract_id: cid, split_shared: true,
+      });
+      btn.disabled = false;
+      if (!r || !r.ok) {
+        err.style.display = '';
+        err.textContent = (r && r.data && r.data.message) || 'Не удалось сохранить «Куда»';
+        return;
+      }
+      ov.remove();
+      const d = r.data || {};
+      const msgParts = ['«Куда» для ' + h.short_code + ' сохранено'];
+      if (d.split) msgParts.push('разделено общих строк: ' + d.split);
+      if (d.skipped_received && d.skipped_received.length) msgParts.push('принятые не тронуты: ' + d.skipped_received.length);
+      root.showToast(msgParts.join(' · '), (d.skipped_received && d.skipped_received.length) ? 'warning' : 'success');
+      if (typeof root.loadSupplyOrderDetail === 'function') root.loadSupplyOrderDetail();
+      else scLoadWaiting();
+    };
+  };
+
+  function scMfgHousingsHtml(o, pickOrderDest, miss, hasOrderDest) {
+    const mh = o && o.mfg_housings;
+    if (!mh) return '';
+    _scMfgOrderCache[Number(o.id)] = o;
+    const sum = mh.summary || {};
+    const housings = mh.housings || [];
+    const others = mh.other_items || [];
+    const notes = mh.notes || [];
+    const supTag = (o.supplier_name || 'УТМ').trim();
+
+    // Шапка: «4 корпуса · 11 комплектов · 126 деталей» + справа «Куда: Склад ✓ всё назначено» + «Изменить «Куда»»
+    const summaryLabel =
+      Number(sum.housings_count || 0) + ' ' + _ruPlural(sum.housings_count, 'корпус', 'корпуса', 'корпусов') + ' · ' +
+      Number(sum.kits_count || 0) + ' ' + _ruPlural(sum.kits_count, 'комплект', 'комплекта', 'комплектов') + ' · ' +
+      Number(sum.actual_pieces != null ? sum.actual_pieces : sum.expected_pieces || 0) + ' ' +
+      _ruPlural(sum.actual_pieces != null ? sum.actual_pieces : sum.expected_pieces, 'деталь', 'детали', 'деталей');
+
+    // Агрегированное «Куда» для шапки
+    const uniqDests = Array.from(new Set(housings.map(x => x.destination_label).filter(Boolean)));
+    const headDestLabel = uniqDests.length === 1 ? uniqDests[0]
+      : (uniqDests.length > 1 ? 'Несколько (' + uniqDests.length + ')' : (o.dest_type === 'stock' ? 'Склад' : (o.dest_type === 'shop' ? 'Цех' : (o.contract_number ? 'Договор №' + o.contract_number : 'Не назначено'))));
+
+    let h = '<div class="sc-mfg-wrap">';
+    h += '<div class="sc-mfg-head">' +
+      '<div class="sc-mfg-head-left">' +
+        '<span class="sc-mfg-summary">' + esc(summaryLabel) + '</span>' +
+        (mh.doc_number ? '<span class="sc-mfg-doc">' + esc(mh.doc_number) + '</span>' : '') +
+        (mh.source === 'catalog_fallback' ? '<span class="sc-mfg-src-tag" title="Старый заказ без связи с «Изготовлением корпусов»: сгруппирован по составу каталога">по каталогу</span>' : '') +
+      '</div>' +
+      '<div class="sc-mfg-head-right">' +
+        '<span class="sc-mfg-dest-summary">Куда: <b>' + esc(headDestLabel) + '</b> ' +
+          (miss ? '<span class="sc-chip sc-chip-bad">' + miss + ' без назначения</span>' : '<span class="sc-mfg-ok-inline">✓ всё назначено</span>') +
+        '</span>' +
+        '<button type="button" class="btn btn-' + (hasOrderDest || !miss ? 'secondary' : 'primary') + ' btn-small sc-dest-edit" onclick="' + pickOrderDest + '"><i class="ti ti-map-pin"></i> Изменить «Куда»</button>' +
+      '</div>' +
+    '</div>';
+
+    if (housings.length) {
+      h += '<div class="sc-mfg-toolbar">' +
+        '<span class="sc-sub">Исходных строк в заказе: ' + Number(sum.source_rows_count || (o.items || []).length) + ' → ' + Number(sum.parts_positions_count || 0) + ' поз. по корпусам</span>' +
+        '<div class="sc-mfg-toolbar-btns">' +
+          '<button type="button" class="btn btn-secondary btn-small" onclick="scMfgToggleAll(' + Number(o.id) + ', true)">Развернуть все</button>' +
+          '<button type="button" class="btn btn-secondary btn-small" onclick="scMfgToggleAll(' + Number(o.id) + ', false)">Свернуть все</button>' +
+        '</div>' +
+      '</div>';
+    }
+
+    // Карточки корпусов
+    h += '<div class="sc-mfg-cards">';
+    for (const c of housings) {
+      const isOpen = _scMfgIsOpen(o.id, c.item_id);
+      const statusBadge = c.status === 'complete'
+        ? '<span class="sc-mfg-badge ok">✓ Полный комплект</span>'
+        : (c.status === 'missing'
+          ? '<span class="sc-mfg-badge bad">⚠ Нет ' + Number(c.missing_parts_count || 0) + ' поз. (−' + Number(c.shortage_pieces || 0) + ' шт.)</span>'
+          : '<span class="sc-mfg-badge warn">⚠ Недостача −' + Number(c.shortage_pieces || 0) + ' шт.</span>');
+
+      const destChip = '<button type="button" class="sc-mfg-dest-btn' + (c.dest_type ? '' : ' empty') + '" ' +
+        'title="Изменить «Куда» для всего корпуса ' + esc(c.short_code) + '" ' +
+        'onclick="event.stopPropagation();scMfgOpenHousingDest(' + Number(o.id) + ',' + Number(c.item_id) + ')">' +
+        '<i class="ti ti-map-pin"></i> ' + esc(c.destination_label || 'Не назначено') + '</button>';
+
+      const subParts = [
+        c.designation || '',
+        Number(c.parts_count || 0) + ' ' + _ruPlural(c.parts_count, 'деталь', 'детали', 'деталей') + ' в комплекте',
+        'всего ' + Number(c.actual_pieces != null ? c.actual_pieces : c.expected_pieces || 0) + ' шт.',
+        c.material || '',
+      ].filter(Boolean).join(' · ');
+
+      h += '<div class="sc-mfg-card' + (isOpen ? ' open' : '') + (c.status !== 'complete' ? ' has-issue' : '') + '" ' +
+        'data-mfg-order="' + Number(o.id) + '" data-mfg-item="' + Number(c.item_id) + '">' +
+        '<div class="sc-mfg-card-head" role="button" tabindex="0" onclick="scMfgToggleCard(' + Number(o.id) + ',' + Number(c.item_id) + ')">' +
+          '<span class="sc-mfg-chev"><i class="ti ti-chevron-down"></i></span>' +
+          '<div class="sc-mfg-card-main">' +
+            '<div class="sc-mfg-card-title">' +
+              '<span class="sc-mfg-title-text">Корпус <b>' + esc(c.short_code) + '</b>' +
+                (c.name ? ' — ' + esc(c.name) : '') +
+                ' <span class="sc-mfg-sup">(' + esc(supTag) + ')</span>' +
+                ' · <b>' + Number(c.kits_count || 1) + ' компл.</b></span>' +
+              destChip +
+            '</div>' +
+            '<div class="sc-mfg-card-sub">' + esc(subParts) + '</div>' +
+          '</div>' +
+          '<div class="sc-mfg-card-right">' + statusBadge + '</div>' +
+        '</div>';
+
+      h += '<div class="sc-mfg-card-body">';
+      if (c.shared_parts_count > 0 && (c.shared_with_codes || []).length) {
+        h += '<div class="sc-mfg-shared-note"><i class="ti ti-info-circle"></i><span>' +
+          Number(c.shared_parts_count) + ' ' +
+          _ruPlural(c.shared_parts_count, 'общая деталь сложена', 'общих детали сложены', 'общих деталей сложены') +
+          ' с <b>' + esc(c.shared_with_codes.join(', ')) + '</b> в исходном списке заказа. ' +
+          'Здесь показано только количество для ' + Number(c.kits_count || 1) + ' ' +
+          _ruPlural(c.kits_count, 'комплекта', 'комплектов', 'комплектов') + ' ' + esc(c.short_code) + '.' +
+        '</span></div>';
+      }
+
+      h += '<div class="sc-mfg-table-wrap"><table class="sc-mfg-table">' +
+        '<thead><tr>' +
+          '<th>Обозначение</th>' +
+          '<th>Наименование</th>' +
+          '<th>Толщина листа</th>' +
+          '<th class="num">На 1 компл.</th>' +
+          '<th class="num">Всего</th>' +
+        '</tr></thead><tbody>';
+
+      for (const pt of (c.parts || [])) {
+        const rowCls = pt.status === 'missing' ? ' row-missing' : (pt.status === 'shortage' ? ' row-shortage' : '');
+        const sharedTag = pt.is_shared && (pt.shared_with || []).length
+          ? ' <span class="sc-mfg-tag-shared">общая с ' + esc(pt.shared_with.join(', ')) + '</span>' : '';
+        const issueTag = pt.status === 'missing'
+          ? ' <span class="sc-mfg-tag-bad">нет в заказе</span>'
+          : (pt.status === 'shortage' ? ' <span class="sc-mfg-tag-warn">недостача −' + Number(pt.shortage_qty) + '</span>' : '');
+        const recvTag = Number(pt.received_qty || 0) > 0
+          ? ' <span class="sc-mfg-tag-recv">принято ' + Number(pt.received_qty) + '/' + Number(pt.actual_qty) + '</span>' : '';
+        const thickSrcTag = pt.thickness_source === 'dxf'
+          ? ' <span class="sc-mfg-tag-src" title="Толщина определена по имени файла DXF">по DXF</span>'
+          : (pt.thickness_source === 'name' ? ' <span class="sc-mfg-tag-src" title="Толщина взята из названия">из назв.</span>' : '');
+        const qtyCell = pt.status === 'ok'
+          ? '<b>' + esc(String(pt.actual_qty)) + ' шт.</b>'
+          : '<b class="sc-bad">' + esc(String(pt.actual_qty)) + ' / ' + esc(String(pt.expected_qty)) + ' шт.</b>';
+
+        h += '<tr class="' + rowCls.trim() + '">' +
+          '<td class="mono">' + esc(pt.designation || '—') + '</td>' +
+          '<td>' + esc(pt.name || '—') + sharedTag + issueTag + recvTag + '</td>' +
+          '<td class="thick">' + esc(pt.thickness_label || '—') + thickSrcTag + '</td>' +
+          '<td class="num">' + esc(String(pt.qty_per_kit != null ? pt.qty_per_kit : '—')) + '</td>' +
+          '<td class="num qty">' + qtyCell + '</td>' +
+        '</tr>';
+      }
+      h += '</tbody></table></div></div></div>';
+    }
+    h += '</div>';
+
+    // Блок «Прочее / вне комплекта»
+    h += '<div class="sc-mfg-other">' +
+      '<div class="sc-mfg-other-head"><span>Прочее / вне комплекта</span>' +
+        (others.length ? '<span class="sc-mfg-badge warn">' + others.length + ' поз. · ' + Number(sum.other_pieces || 0) + ' шт.</span>' : '') +
+      '</div>';
+    if (!others.length) {
+      h += '<div class="sc-mfg-other-empty">Нет позиций</div>';
+    } else {
+      h += '<div class="sc-mfg-other-list">' + others.map(it => {
+        const rCls = it.reason === 'excess' ? 'sc-mfg-tag-warn' : (it.reason === 'ambiguous' ? 'sc-mfg-tag-bad' : 'sc-mfg-tag-src');
+        return '<div class="sc-mfg-other-row">' +
+          '<span class="mono">' + esc(it.designation || '—') + '</span>' +
+          '<span class="sc-mfg-other-name">' + esc(it.name || '') + ' <span class="' + rCls + '">' + esc(it.reason_label || '') + '</span></span>' +
+          '<span class="sc-mfg-other-qty"><b>' + esc(String(it.qty)) + ' шт.</b></span>' +
+          root.scDestChipHtml(it.dest_type, it.dest_contract_number, 'scOpenDestPicker(' + Number(o.id) + ',[' + Number(it.order_item_id) + '],loadSupplyOrderDetail)') +
+        '</div>';
+      }).join('') + '</div>';
+    }
+    h += '</div>';
+
+    // Строка «Итого»
+    const totalTerms = housings.map(c => Number(c.actual_pieces != null ? c.actual_pieces : c.expected_pieces || 0) + ' шт. ' + esc(c.short_code));
+    if (Number(sum.other_pieces || 0) > 0) totalTerms.push(Number(sum.other_pieces) + ' шт. прочее');
+    const grandTotal = Number(sum.actual_pieces || 0) + Number(sum.other_pieces || 0);
+    h += '<div class="sc-mfg-total">' +
+      '<span class="sc-mfg-total-expr">Итого: ' + (totalTerms.length ? totalTerms.join(' + ') : '0 шт.') + '</span>' +
+      '<span class="sc-mfg-total-sum">' + grandTotal + ' шт.</span>' +
+    '</div>';
+
+    // Сноски (DXF-толщина, неметаллическое стекло и т.п.)
+    if (notes.length) {
+      h += '<div class="sc-mfg-notes">' +
+        notes.map(n => '<div class="sc-mfg-note-item"><i class="ti ti-note"></i> ' + esc(n.text || '') + '</div>').join('') +
+      '</div>';
+    }
+
+    return h + '</div>';
+  }
+  root.scMfgHousingsHtml = scMfgHousingsHtml;
+
   function orderChainHtml(o) {
     const items = o.items || [];
     const st = o.chain_status || o.status;
@@ -1395,20 +1667,24 @@
       const pick = 'scOpenDestPicker(' + Number(o.id) + ', null, loadSupplyOrderDetail, ' + cur + ', {labels:' + lbl + '})';
       const has = !!o.dest_type;
       const miss = items.length ? root.scMissingDest(items) : 0;
-      h += '<div class="sc-oc-row sc-oc-dest"><span class="sc-oc-l">Куда</span>' +
-        (items.length && !has && !miss ? '' : root.scDestChipHtml(o.dest_type || null, o.contract_number || '', pick)) +
-        (items.length ? (miss ? (o.chain_new === false
-          // заказ создан до v2.46.283: назначение не обязательно, не красим
-          ? ' <span class="sc-chip" title="Заказ создан до v2.46.283 — назначение не обязательно">' + miss + ' без назначения · необязательно</span>'
-          : ' <span class="sc-chip sc-chip-bad">' + miss + ' без назначения</span>') : ' <span class="sc-chip">все позиции назначены</span>') : '') +
-        ' <button class="btn btn-' + (has || (items.length && !miss) ? 'secondary' : 'primary') + ' btn-small sc-dest-edit" onclick="' + pick + '"><i class="ti ti-map-pin"></i> ' +
-        (has || (items.length && !miss) ? 'Изменить «Куда»' : 'Назначить «Куда»') + '</button>' +
-        (kind === 'service' ? ' <span class="sc-sub">для услуги необязательно</span>' : '') + '</div>';
-      if (items.length) {
-        h += '<div class="sc-oc-items">' + items.map(it =>
-          '<div class="sc-oc-item"><span class="sc-oc-name">' + esc(it.supplier_item_name?.trim() || it.item_name || it.component_name || it.name || ('#' + it.id)) + '</span>' +
-          '<span class="sc-sub">' + esc(String(it.qty != null ? it.qty : '')) + ' ' + esc(it.item_unit || it.unit || '') + '</span>' +
-          root.scDestChipHtml(it.dest_type, it.dest_contract_number, 'scOpenDestPicker(' + Number(o.id) + ',[' + Number(it.id) + '],loadSupplyOrderDetail)') + '</div>').join('') + '</div>';
+      if (kind === 'mfg' && o.mfg_housings && ((o.mfg_housings.housings || []).length || (o.mfg_housings.other_items || []).length)) {
+        h += scMfgHousingsHtml(o, pick, miss, has);
+      } else {
+        h += '<div class="sc-oc-row sc-oc-dest"><span class="sc-oc-l">Куда</span>' +
+          (items.length && !has && !miss ? '' : root.scDestChipHtml(o.dest_type || null, o.contract_number || '', pick)) +
+          (items.length ? (miss ? (o.chain_new === false
+            // заказ создан до v2.46.283: назначение не обязательно, не красим
+            ? ' <span class="sc-chip" title="Заказ создан до v2.46.283 — назначение не обязательно">' + miss + ' без назначения · необязательно</span>'
+            : ' <span class="sc-chip sc-chip-bad">' + miss + ' без назначения</span>') : ' <span class="sc-chip">все позиции назначены</span>') : '') +
+          ' <button class="btn btn-' + (has || (items.length && !miss) ? 'secondary' : 'primary') + ' btn-small sc-dest-edit" onclick="' + pick + '"><i class="ti ti-map-pin"></i> ' +
+          (has || (items.length && !miss) ? 'Изменить «Куда»' : 'Назначить «Куда»') + '</button>' +
+          (kind === 'service' ? ' <span class="sc-sub">для услуги необязательно</span>' : '') + '</div>';
+        if (items.length) {
+          h += '<div class="sc-oc-items">' + items.map(it =>
+            '<div class="sc-oc-item"><span class="sc-oc-name">' + esc(it.supplier_item_name?.trim() || it.item_name || it.component_name || it.name || ('#' + it.id)) + '</span>' +
+            '<span class="sc-sub">' + esc(String(it.qty != null ? it.qty : '')) + ' ' + esc(it.item_unit || it.unit || '') + '</span>' +
+            root.scDestChipHtml(it.dest_type, it.dest_contract_number, 'scOpenDestPicker(' + Number(o.id) + ',[' + Number(it.id) + '],loadSupplyOrderDetail)') + '</div>').join('') + '</div>';
+        }
       }
     }
     if (o.cancel_reason) h += '<div class="sc-sub">Причина отмены: ' + esc(o.cancel_reason) + '</div>';

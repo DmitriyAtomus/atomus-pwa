@@ -1,4 +1,4 @@
-// v2.46.349: «Уже заказали → Выбрать счёт поставщика» — ручное сопоставление и пустой счёт.
+// v2.46.350: «Уже заказали → Выбрать счёт поставщика» — ручное сопоставление и пустой счёт.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -36,8 +36,8 @@ test('форма «Уже заказали» отправляет ручное �
   assert.match(recorded, /create_items: invoice && invoice\.flexCreate/);
 });
 
-test('версия v2.46.349', () => {
-  assert.equal(JSON.parse(fs.readFileSync(path.join(__dirname, '../version.json'), 'utf8')).version, 'v2.46.349');
-  assert.match(fs.readFileSync(path.join(__dirname, '../sw.js'), 'utf8'), /atomus-v2\.46\.349/);
-  assert.match(fs.readFileSync(path.join(__dirname, '../app-1.js'), 'utf8'), /APP_VERSION = "v2\.46\.349"/);
+test('версия v2.46.350', () => {
+  assert.equal(JSON.parse(fs.readFileSync(path.join(__dirname, '../version.json'), 'utf8')).version, 'v2.46.350');
+  assert.match(fs.readFileSync(path.join(__dirname, '../sw.js'), 'utf8'), /atomus-v2\.46\.350/);
+  assert.match(fs.readFileSync(path.join(__dirname, '../app-1.js'), 'utf8'), /APP_VERSION = "v2\.46\.350"/);
 });
