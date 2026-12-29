@@ -6679,31 +6679,192 @@ async function loadMailMessenger() {
     const d = await apiGet('/api/mail/conversations');
     state._mailConvs = d.conversations || [];
     _mailRenderList();
+    if (_mailSearchQuery() && !_mailSearchTimer) _mailRunSearch(true);
     _mailApplyUnreadTotal((state._mailConvs || []).reduce((s2, c) => s2 + (c.unread || 0), 0));
   } catch (e) { list.innerHTML = '<div class="empty-block">Не удалось загрузить</div>'; }
 }
+// v2.46.358: поиск по диалогам Почты и MAX
+let _mailSearchTimer = null;
+let _mailSearchSeq = 0;
+
+function _mailSearchQuery() { return String(state._mailSearch || '').trim(); }
+
+function _mailSearchKey() {
+  return JSON.stringify([state._mailFilter || 'all', _mailSearchQuery()]);
+}
+
+function _mailSearchInput(value) {
+  state._mailSearch = String(value || '');
+  clearTimeout(_mailSearchTimer);
+  _mailSearchSeq++;
+  state._mailSearchError = false;
+  if (!_mailSearchQuery()) {
+    state._mailSearchResult = null;
+    _mailRenderList();
+    return;
+  }
+  _mailRenderList();
+  _mailSearchTimer = setTimeout(function () {
+    _mailSearchTimer = null;
+    _mailRunSearch();
+  }, 300);
+}
+
+function _mailSearchClear() {
+  _mailSearchInput('');
+  const input = document.getElementById('mail-conv-search');
+  if (input) { input.value = ''; input.focus(); }
+}
+
+async function _mailRunSearch(silent) {
+  const q = _mailSearchQuery();
+  if (!q) return;
+  const f = state._mailFilter || 'all';
+  const key = _mailSearchKey();
+  const seq = ++_mailSearchSeq;
+  try {
+    const d = await apiGet('/api/mail/conversations?q=' + encodeURIComponent(q) +
+                           '&channel=' + encodeURIComponent(f));
+    if (seq !== _mailSearchSeq || key !== _mailSearchKey()) return;
+    state._mailSearchResult = { key: key, conversations: d.conversations || [] };
+    state._mailSearchError = false;
+  } catch (e) {
+    if (seq !== _mailSearchSeq || key !== _mailSearchKey()) return;
+    if (silent && state._mailSearchResult && state._mailSearchResult.key === key) return;
+    state._mailSearchError = true;
+  }
+  _mailRenderList();
+}
+
+function _mailEsc(value) {
+  return escapeHtml(value == null ? '' : String(value))
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+function _mailHighlight(value) {
+  const text = String(value == null ? '' : value);
+  const q = _mailSearchQuery().toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ');
+  if (!q || !text) return escapeHtml(text);
+  let norm = '';
+  const starts = [];
+  const ends = [];
+  for (let i = 0; i < text.length; ) {
+    const ch = String.fromCodePoint(text.codePointAt(i));
+    const n = ch.toLowerCase().replace(/ё/g, 'е');
+    for (let j = 0; j < n.length; j++) { starts.push(i); ends.push(i + ch.length); }
+    norm += n;
+    i += ch.length;
+  }
+  const needles = [q].concat(q.split(' ').filter(function (x) { return x && x !== q; }));
+  const ranges = [];
+  needles.forEach(function (needle) {
+    let pos = 0;
+    while (needle && (pos = norm.indexOf(needle, pos)) !== -1) {
+      ranges.push([starts[pos], ends[pos + needle.length - 1]]);
+      pos += needle.length;
+    }
+  });
+  ranges.sort(function (a, b) { return a[0] - b[0]; });
+  const merged = [];
+  ranges.forEach(function (r) {
+    if (merged.length && r[0] <= merged[merged.length - 1][1]) {
+      merged[merged.length - 1][1] = Math.max(merged[merged.length - 1][1], r[1]);
+    } else merged.push(r.slice());
+  });
+  let out = '';
+  let cur = 0;
+  merged.forEach(function (r) {
+    out += escapeHtml(text.slice(cur, r[0])) + '<mark class="mm-hit">' + escapeHtml(text.slice(r[0], r[1])) + '</mark>';
+    cur = r[1];
+  });
+  return out + escapeHtml(text.slice(cur));
+}
+
+function _mailSearchSnippet(c) {
+  const m = c.search_match;
+  if (!m || !Array.isArray(m.parts)) return '<div class="mm-prev">' + escapeHtml(c.preview || '') + '</div>';
+  const labels = { contact: 'Контакт', supplier: 'Поставщик', subject: 'Тема', body: '' };
+  const label = labels[m.field] || '';
+  return '<div class="mm-prev mm-search-snippet">' +
+    (label ? '<span class="mm-search-field">' + label + ': </span>' : '') +
+    m.parts.map(function (p) {
+      return p.match ? '<mark class="mm-hit">' + escapeHtml(p.text || '') + '</mark>' : escapeHtml(p.text || '');
+    }).join('') + '</div>';
+}
+
 // v2.45.708: фильтры каналов + новый список
-function _mailSetFilter(f) { state._mailFilter = f; _mailRenderList(); }
+function _mailSetFilter(f) {
+  state._mailFilter = f;
+  clearTimeout(_mailSearchTimer);
+  _mailSearchTimer = null;
+  _mailSearchSeq++;
+  state._mailSearchError = false;
+  _mailRenderList();
+  if (_mailSearchQuery()) _mailRunSearch();
+}
 function _mailRenderList() {
   const list = document.getElementById('mail-conv-list');
   if (!list) return;
   const convs = state._mailConvs || [];
   const f = state._mailFilter || 'all';
+  const q = _mailSearchQuery();
   const cMax = convs.filter(c => c.channel === 'max').length;
   const cMail = convs.length - cMax;
-  const shown = convs.filter(c => f === 'all' || (f === 'max' ? c.channel === 'max' : c.channel !== 'max'));
-  let html = '<div class="mm-composebar">' +
-    '<button class="btn btn-primary" onclick="openNewMailComposer()"><i class="ti ti-pencil"></i> Написать письмо</button>' +
-  '</div>' +
+  let source = convs;
+  let ready = true;
+  if (q) {
+    const result = state._mailSearchResult;
+    ready = !!(result && result.key === _mailSearchKey());
+    source = ready ? result.conversations : [];
+  }
+  const shown = source.filter(c => f === 'all' || (f === 'max' ? c.channel === 'max' : c.channel !== 'max'));
+  let content = document.getElementById('mail-conv-content');
+  let input = document.getElementById('mail-conv-search');
+  if (!content || !input || content.parentNode !== list) {
+    list.innerHTML = '<div class="mm-composebar mm-searchbar">' +
+      '<div class="mm-search">' +
+        '<i class="ti ti-search" aria-hidden="true"></i>' +
+        '<input type="search" id="mail-conv-search" autocomplete="off" maxlength="200" ' +
+          'aria-label="Поиск по переписке" placeholder="Поиск…" value="' + _mailEsc(state._mailSearch || '') + '" ' +
+          "oninput=\"_mailSearchInput(this.value)\" onkeydown=\"if(event.key==='Escape'){_mailSearchClear();}\">" +
+        '<button type="button" class="mm-search-clear" id="mail-conv-search-clear" aria-label="Очистить поиск" onclick="_mailSearchClear()">×</button>' +
+      '</div>' +
+      '<button class="btn btn-primary" onclick="openNewMailComposer()"><i class="ti ti-pencil"></i> Написать письмо</button>' +
+    '</div><div id="mail-conv-content"></div>';
+    content = document.getElementById('mail-conv-content');
+    input = document.getElementById('mail-conv-search');
+  } else if (input.value !== String(state._mailSearch || '')) {
+    input.value = String(state._mailSearch || '');
+  }
+  const clear = document.getElementById('mail-conv-search-clear');
+  if (clear) clear.hidden = !state._mailSearch;
+  let html =
   '<div class="mm-filters">' +
     '<button class="mm-filter' + (f === 'all' ? ' on' : '') + '" onclick="_mailSetFilter(\'all\')">Все <span class="c">' + convs.length + '</span></button>' +
     '<button class="mm-filter' + (f === 'mail' ? ' on' : '') + '" onclick="_mailSetFilter(\'mail\')"><i class="ti ti-mail"></i> Почта <span class="c">' + cMail + '</span></button>' +
     '<button class="mm-filter' + (f === 'max' ? ' on' : '') + '" onclick="_mailSetFilter(\'max\')"><i class="ti ti-message-circle"></i> MAX <span class="c">' + cMax + '</span></button>' +
   '</div>';
-  html += shown.length ? shown.map(_mailConvRow).join('')
-    : '<div class="empty-block">' + (convs.length ? 'В этом канале пусто' : 'Переписок пока нет') + '</div>';
-  list.innerHTML = html;
+  if (q) {
+    if (state._mailSearchError) {
+      html += '<div class="empty-block" role="alert">Не удалось выполнить поиск <button type="button" class="btn btn-small btn-secondary" onclick="_mailRunSearch()">Повторить</button></div>';
+      content.innerHTML = html;
+      return;
+    }
+    if (!ready) {
+      html += '<div class="empty-block" role="status">Поиск…</div>';
+      content.innerHTML = html;
+      return;
+    }
+    html += shown.length
+      ? '<div class="mm-search-count" role="status">Найдено диалогов: ' + shown.length + '</div>' + shown.map(_mailConvRow).join('')
+      : '<div class="empty-block" role="status">Ничего не найдено</div>';
+  } else {
+    html += shown.length ? shown.map(_mailConvRow).join('')
+      : '<div class="empty-block">' + (convs.length ? 'В этом канале пусто' : 'Переписок пока нет') + '</div>';
+  }
+  content.innerHTML = html;
 }
+
 
 // v2.45.930: новое письмо прямо из «Почта и MAX». Раньше здесь можно было
 // только отвечать на уже существующий диалог, хотя сервер умеет отправлять
@@ -6816,15 +6977,15 @@ function _mailConvRow(c) {
   const isMax = c.channel === 'max';
   const sel = state._mailPeer === c.peer;
   const sup = c.supplier_name
-    ? '<div class="mm-sup ok"><i class="ti ti-link"></i> ' + escapeHtml(c.supplier_name) + '</div>'
+    ? '<div class="mm-sup ok"><i class="ti ti-link"></i> ' + _mailHighlight(c.supplier_name) + '</div>'
     : '<div class="mm-sup no"><i class="ti ti-alert-triangle"></i> не привязан к поставщику</div>';
   const unr = Number(c.unread || 0);
   return '<div class="mail-conv mm-row' + (sel ? ' sel' : '') + (unr ? ' unr' : '') + '" data-peer="' + escapeHtml(c.peer) + '" onclick="openMailThread(decodeURIComponent(\'' + peerAttr + '\'))">' +
     '<div class="mm-ava ' + _mailAvaCls(c.peer) + '">' + escapeHtml(_mailInitials(c.from_name || c.peer)) +
       '<span class="mm-chb ' + (isMax ? 'max' : 'mail') + '"><i class="ti ' + (isMax ? 'ti-message-circle' : 'ti-mail') + '"></i></span></div>' +
     '<div class="mm-t">' +
-      '<div class="mm-nm">' + escapeHtml(c.from_name || c.peer) + ' <span class="mm-ch ' + (isMax ? 'max' : 'mail') + '">' + (isMax ? 'MAX' : 'ПОЧТА') + '</span></div>' +
-      '<div class="mm-prev">' + escapeHtml(c.preview || '') + '</div>' + sup +
+      '<div class="mm-nm"><span class="mm-name-text">' + _mailHighlight(c.from_name || c.peer) + '</span> <span class="mm-ch ' + (isMax ? 'max' : 'mail') + '">' + (isMax ? 'MAX' : 'ПОЧТА') + '</span></div>' +
+      ((_mailSearchQuery() && c.search_match) ? _mailSearchSnippet(c) : '<div class="mm-prev">' + escapeHtml(c.preview || '') + '</div>') + sup +
     '</div>' +
     '<div class="mm-meta"><span class="mm-tm">' + escapeHtml(_mailShortTime(c.last_at)) + '</span>' +
       (unr ? '<span class="mm-unr">' + (unr > 99 ? '99+' : unr) + '</span>' : '') + '</div>' +
@@ -6884,6 +7045,7 @@ async function _mailPollTick() {
       _mailConvsAt = Date.now();
       state._mailConvs = c.conversations || [];
       _mailRenderList();
+      if (_mailSearchQuery() && !_mailSearchTimer) _mailRunSearch(true);
       _mailApplyUnreadTotal((state._mailConvs || []).reduce((s2, x) => s2 + (x.unread || 0), 0));
     }
     _mailPollFails = 0;
@@ -6995,7 +7157,7 @@ setInterval(function () { try { refreshMailUnread(); } catch (e) {} }, 120000);
 function _mailPrettyText(body) {
   let s = String(body || '')
     .replace(/\r\n?/g, '\n')
-    .replace(/[ ​‌‍﻿]/g, ' ');
+    .replace(/[ ​‌‍﻿\u034f\u2060\u2800]/g, ' ');
   s = s.split('\n')
     .map(function (line) {
       const t = line.replace(/[ \t]+$/g, '').replace(/^[ \t]+/, '');
@@ -7009,9 +7171,9 @@ function _mailPrettyText(body) {
 // Ссылки в письме должны открываться, а не лежать текстом. Экранируем ВСЁ,
 // и только потом подменяем адреса на ссылки — иначе получим дыру для чужого html.
 function _mailBodyHtml(text) {
-  const safe = escapeHtml(_mailPrettyText(text));
+  const safe = _mailEsc(_mailPrettyText(text));
   return safe.replace(/(https?:\/\/[^\s<]+[^\s<.,;:!?)\]}"'])/g, function (url) {
-    const short = url.length > 60 ? url.slice(0, 57) + '…' : url;
+    const short = url.length > 60 ? url.slice(0, 57).replace(/&(?:[a-zA-Z]+|#[0-9]*)?$/, '') + '…' : url;
     return '<a href="' + url + '" target="_blank" rel="noopener noreferrer">' + short + '</a>';
   });
 }
@@ -19684,6 +19846,7 @@ const HELP_FAQ = [
 // Changelog — что нового, от свежего к старому
 // ВАЖНО: ПРИ КАЖДОМ РЕЛИЗЕ Atom CRM добавлять новую запись сюда — первой в массиве!
 const HELP_CHANGELOG = [
+  {version:'v2.46.358',date:'29.12.2026',title:'Почта и MAX: поиск по переписке',features:['Поиск по контактам, поставщикам, темам и тексту писем и сообщений MAX с выделением совпадений.','Исправлено отображение HTML-символов в письмах.']},
   {version:'v2.46.357',date:'29.12.2026',title:'Что закупить: одна строка на корпус УТМ',features:['Один корпус (обозначение СБ и сталь) показывается одной строкой с суммой комплектов, в колонке «Куда и сколько» — разбивка по договорам и складу.','Название строки берётся из сборочного чертежа корпуса, а если его нет — из каталога корпусов, без повтора обозначения.','Кнопка «Оформить» заказывает все комплекты строки одним заказом, строки заказа сохраняют привязку к каждому договору.','Значок «Есть на складе» считается от суммарного количества комплектов.']},
   {version:'v2.46.356',date:'29.12.2026',title:'Заказ поставщику: распределить строку по строкам договора',features:['В карточке заказа у строки есть действие «Распределить по строкам договора». Строку можно разделить между несколькими строками договора того же товара или целиком перепривязать, в том числе в уже отправленном или оплаченном заказе.','Сумма количеств должна совпадать с количеством строки. Цена, сумма заказа, приёмка и склад не меняются. Если по строке уже есть приёмка, распределение запрещено с объяснением.', 'Значок «Есть на складе» у комплекта УТМ в «Что закупить» показывается, только если склада хватает на все детали на нужное число комплектов.'],},
   {version:'v2.46.355',date:'29.12.2026',title:'Что закупить: общий заказ на несколько строк, черновики, счета без строк, корпус NG',features:['Если один заказ привязан к нескольким строкам договора, излишек строки заказа сверх потребности помеченной строки закрывает другие привязанные строки того же товара (ORD-588: насос, ci 238 и ci 203).','Строка, которую целиком закрывает черновик заказа, показывается «В черновике», а в колонке «Купить» — сколько ещё нужно заказать (to_order).','Счета без строк заказа учитываются по позициям счёта: однозначное совпадение идёт «в пути», неоднозначное или без количества — пометка, без автозачёта.','Корпус для «НВП 043M NG» выбирается по обозначению детали из названия карточки и по токенам модели, включая NG: AG-46, а не AG-16.']},
