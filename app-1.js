@@ -231,7 +231,7 @@ function _sentryUiSpan(op, name, fn) {
 
 
 // Версия приложения — обновляется при каждом релизе вместе с CACHE_VERSION в sw.js
-const APP_VERSION = "v2.46.361";
+const APP_VERSION = "v2.46.362";
 const APP_VERSION_DATE = "30.12.2026";
 
 // ============ ЭТАП 29: ПРОВЕРКА ПРАВ ============
