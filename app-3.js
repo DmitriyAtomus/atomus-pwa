@@ -12677,6 +12677,7 @@ async function openOpAliasPickerLegacy(orderItemId) {
     return;
   }
   state._opAliasPickerItemId = orderItemId;
+  
   let items = [], detailed = [], files = [];
   try {
     const d = await apiGet('/api/suppliers/' + _opCurrentDraft.supplier_id + '/price-items');
@@ -13010,10 +13011,62 @@ async function _opAliasPickerChoose(el) {
   showToast('Сопоставлено: ' + name, 'success');
 }
 
+// v2.46.361: в форме заказа из «Что закупить» одинаковая комплектующая (тот же
+// supply_item, то же «название у поставщика», та же модель и единица) из разных
+// изделий/договоров показывается одной строкой с суммарным количеством.
+// В БД строки остаются раздельными по wtb:ci — приход и «в пути» раскладываются как раньше.
+function _opFmtQty(v) {
+  const n = Number(v) || 0;
+  return Number.isInteger(n) ? String(n) : String(Math.round(n * 1000) / 1000);
+}
+function _opWtbPartInfo(it) {
+  const m = /^\s*wtb:ci=(\d+)\s*(?:·\s*(.*))?$/.exec(String(it.comment || ''));
+  if (!m) return null;
+  const num = String(it.dest_contract_number || it.contract_number || '').trim();
+  return { ci: Number(m[1]), contract: num ? num.split('/')[0] : '', shield: (m[2] || '').trim() };
+}
+function _opGroupWtbItems(items) {
+  const groups = [];
+  const index = {};
+  (items || []).forEach(it => {
+    const info = _opWtbPartInfo(it);
+    let key = null;
+    if (info && it.item_id && !it.bis_title) {
+      key = [it.item_id, String(it.supplier_item_name || '').trim(), it.nc_kit || '', String(it.item_unit || '').trim()].join('\u0001');
+    }
+    if (key !== null && index[key] !== undefined) { groups[index[key]].parts.push(it); return; }
+    if (key !== null) index[key] = groups.length;
+    groups.push({ parts: [it] });
+  });
+  return groups;
+}
+function _opWtbPartLabel(it) {
+  const info = _opWtbPartInfo(it) || {};
+  return [info.contract, info.shield].filter(Boolean).join(' · ') || 'без договора';
+}
+function _opWtbBreakdownHTML(parts) {
+  return '<div class="op-wtb-breakdown" style="display:grid;grid-template-columns:24px 1fr 30px;gap:8px;margin-top:2px;">' +
+    '<span></span><div style="display:flex;flex-direction:column;gap:3px;">' +
+    parts.map(p => '<div style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--text-light);">' +
+      '<span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="' + escapeHtml(_opWtbPartLabel(p)) + '">↳ ' + escapeHtml(_opWtbPartLabel(p)) + '</span>' +
+      '<input type="number" step="any" min="0.001" inputmode="decimal" data-op-item-id="' + p.id + '" value="' + (p.qty || 0) + '" ' +
+        'style="width:64px;padding:2px 5px;text-align:right;border:1px solid var(--border);border-radius:6px;font-size:12px;" ' +
+        'oninput="_opScheduleItemQty(' + p.id + ', this)" onblur="_opFlushItemQty(' + p.id + ', this)">' +
+      '<span class="op-item-saving" data-op-saving-id="' + p.id + '" style="width:14px;font-size:11px;"></span>' +
+      '<button type="button" title="Убрать эту часть из заказа" onclick="_opDeleteItem(' + p.id + ')" style="border:none;background:none;cursor:pointer;color:var(--text-light);padding:0 2px;font-size:13px;"><i class="ti ti-x"></i></button>' +
+    '</div>').join('') +
+    '</div><span></span></div>';
+}
+
 function _opBuildItemsHTML(items) {
   if (!items || !items.length) return '<div style="color:var(--text-light);font-size:13px;padding:8px 4px;">(позиций нет)</div>';
   let html = '<div style="display:flex;flex-direction:column;gap:6px;border:1px solid var(--border);border-radius:8px;padding:8px;">';
-  items.forEach((it, idx) => {
+  _opGroupWtbItems(items).forEach((grp, idx) => {
+    const parts = grp.parts;
+    const it = parts[0];
+    const merged = parts.length > 1;
+    const partIds = parts.map(p => p.id);
+    const sumQty = parts.reduce((a, p) => a + (Number(p.qty) || 0), 0);
     const unit = it.bis_title ? (it.bis_unit || 'компл.') : (it.item_unit || 'шт.');   // v2.46.348: «шт.» для наружного блока
     html += '<div style="display:grid;grid-template-columns:24px 1fr 130px 30px;gap:8px;align-items:center;font-size:13px;">' +
       '<span style="color:var(--text-light);text-align:right;">' + (idx + 1) + '.</span>' +
@@ -13022,19 +13075,20 @@ function _opBuildItemsHTML(items) {
       '</div>' +
       '<div style="display:flex;align-items:center;gap:6px;justify-content:flex-end;">' +
         '<input type="number" step="any" min="0.001" inputmode="decimal" ' +
-          'data-op-item-id="' + it.id + '" ' +
-          'value="' + (it.qty || 0) + '" ' +
+          'data-op-item-id="' + it.id + '" ' + (merged ? 'readonly title="Сумма по договорам — количество меняется в разбивке ниже" ' : '') +
+          'value="' + (merged ? _opFmtQty(sumQty) : (it.qty || 0)) + '" ' +
           'style="width:80px;padding:4px 6px;text-align:right;border:1px solid var(--border);border-radius:6px;font-size:13px;" ' +
           'oninput="_opScheduleItemQty(' + it.id + ', this)" ' +
           'onblur="_opFlushItemQty(' + it.id + ', this)">' +
         '<span style="color:var(--text-light);min-width:30px;">' + escapeHtml(unit) + '</span>' +
         '<span class="op-item-saving" data-op-saving-id="' + it.id + '" style="width:14px;color:var(--text-light);font-size:11px;display:inline-flex;align-items:center;justify-content:center;"></span>' +
       '</div>' +
-      '<button type="button" title="Убрать позицию из заказа" onclick="_opDeleteItem(' + it.id + ')" ' +
+      '<button type="button" title="Убрать позицию из заказа" onclick="_opDeleteItem(' + (merged ? partIds.join(',') : it.id) + ')" ' +
         'style="border:none;background:none;cursor:pointer;color:var(--text-light);padding:2px;display:flex;align-items:center;justify-content:center;font-size:15px;" ' +
         'onmouseover="this.style.color=\'#B91C1C\'" onmouseout="this.style.color=\'var(--text-light)\'">' +
         '<i class="ti ti-trash"></i></button>' +
     '</div>' +
+    (merged ? _opWtbBreakdownHTML(parts) : '') +
     // v2.46.341: модель сплит-системы выбрана для этой строки заказа — общее соответствие
     // «позиция → название у поставщика» ею не перезаписываем.
     (it.bis_title && !_opBisOutdoorItem(it.id) ? '<div class="op-bis-line">' + escapeHtml(it.item_name || '') +
@@ -13045,7 +13099,7 @@ function _opBuildItemsHTML(items) {
     '<div style="display:grid;grid-template-columns:24px 1fr 30px;gap:8px;align-items:center;margin-top:-2px;">' +
       '<span></span>' +
       '<div style="display:flex;gap:6px;align-items:center;">' +
-        '<input type="text" data-op-alias-id="' + it.id + '" list="op-alias-dl" ' +
+        '<input type="text" data-op-alias-id="' + it.id + '" ' + (merged ? 'data-op-alias-ids="' + partIds.join(',') + '" ' : '') + '" list="op-alias-dl" ' +
           'value="' + escapeHtml((_opBisOutdoorItem(it.id) && it.bis_title) || it.supplier_item_name || '') + '" ' +
           'data-op-alias-orig="' + escapeHtml((_opBisOutdoorItem(it.id) && it.bis_title) || it.supplier_item_name || '') + '" ' +
           'placeholder="' + (_opBisOutdoorItem(it.id) ? 'Наружный блок: выбери из прайса БИС → или впиши код ODU и НС' : 'У поставщика: выбери из каталога → или впиши вручную') + '" ' +
@@ -13061,6 +13115,36 @@ function _opBuildItemsHTML(items) {
   });
   html += '</div>';
   return html;
+}
+
+// v2.46.361: удалить несколько частей схлопнутой строки
+async function _opDeleteItems(ids) {
+  const items = (_opCurrentDraft && _opCurrentDraft.items) || [];
+  if (items.length - ids.length < 1) {
+    showToast('Это последняя позиция — нажми «Отмена», чтобы не формировать заказ', 'warning');
+    return;
+  }
+  const it = items.find(x => x.id === ids[0]);
+  const nm = (it && it.item_name) || 'позицию';
+  if (!confirm('Убрать из заказа:\n' + nm + ' (' + ids.length + ' строки по договорам) ?')) return;
+  try {
+    for (const id of ids) {
+      const r = await fetch(API_BASE + '/api/supply-orders/items/' + id, {
+        method: 'DELETE',
+        headers: { 'Authorization': 'Bearer ' + (localStorage.getItem(TOKEN_KEY) || '') },
+      });
+      if (!r.ok) {
+        const j = await r.json().catch(() => ({}));
+        showToast(j.message || ('Не удалось удалить (HTTP ' + r.status + ')'), 'error');
+        break;
+      }
+    }
+    await _opReloadDraft();
+    const wrap = document.getElementById('op-items-wrap');
+    if (wrap) wrap.innerHTML = _opBuildItemsHTML((_opCurrentDraft && _opCurrentDraft.items) || []);
+  } catch (e) {
+    showToast('Сеть: ' + (e.message || e), 'error');
+  }
 }
 
 // v2.45.238: дебаунс-сохранение «названия у поставщика»
@@ -13084,6 +13168,28 @@ function _opFlushItemAlias(itemId, inputEl) {
 
 async function _opUpdateItemAlias(itemId, value) {
   if (!_opCurrentDraft) return;
+  // v2.46.361: у схлопнутой строки «название у поставщика» пишем во все её части,
+  // иначе части перестанут совпадать и строка снова разделится.
+  const aliasEl = document.querySelector('[data-op-alias-id="' + itemId + '"]');
+  const aliasIds = aliasEl && aliasEl.dataset && aliasEl.dataset.opAliasIds
+    ? String(aliasEl.dataset.opAliasIds).split(',').map(Number).filter(Boolean) : [];
+  if (aliasIds.length > 1) {
+    if (String(value || '').trim() === String(aliasEl.dataset.opAliasOrig || '').trim()) return;
+    try {
+      for (const id of aliasIds) {
+        const r = await fetch(API_BASE + '/api/supply-orders/items/' + id, {
+          method: 'PATCH',
+          headers: { 'Authorization': 'Bearer ' + (localStorage.getItem(TOKEN_KEY) || ''), 'Content-Type': 'application/json' },
+          body: JSON.stringify({ supplier_name: (value || '').trim() }),
+        });
+        if (!r.ok) { showToast('Не удалось сохранить название', 'error'); break; }
+      }
+      await _opReloadDraft();
+      const wrap = document.getElementById('op-items-wrap');
+      if (wrap) wrap.innerHTML = _opBuildItemsHTML((_opCurrentDraft && _opCurrentDraft.items) || []);
+    } catch (e) { showToast('Сеть: ' + (e.message || e), 'error'); }
+    return;
+  }
   // v2.46.348: поле не менялось (например, blur без правки) — не сохраняем, чтобы не снять выбранную модель БИС
   const aliasInput = document.querySelector('[data-op-alias-id="' + itemId + '"]');
   if (aliasInput && aliasInput.dataset && aliasInput.dataset.opAliasOrig !== undefined &&
@@ -13184,6 +13290,10 @@ async function _opUpdateItemQty(itemId, value, inputEl) {
 async function _opDeleteItem(itemId) {
   if (!_opCurrentDraft) return;
   const items = _opCurrentDraft.items || [];
+  // v2.46.361: корзина у схлопнутой строки убирает все её части (id через запятую)
+  const ids = String(itemId).split(',').map(Number).filter(Boolean);
+  if (ids.length > 1) return _opDeleteItems(ids);
+  itemId = ids[0];
   if (items.length <= 1) {
     showToast('Это последняя позиция — нажми «Отмена», чтобы не формировать заказ', 'warning');
     return;
@@ -17393,6 +17503,44 @@ function _fmtSupOrdTs(s) {
   return parts.year + '-' + parts.month + '-' + parts.day + ' ' + parts.hour + ':' + parts.minute;
 }
 
+
+// v2.46.361: схлопнутая строка карточки заказа поставщику
+function _wtbMergedCardRow(o, parts, flags) {
+  const oi = parts[0];
+  const sum = parts.reduce((a, p) => a + (Number(p.qty) || 0), 0);
+  const got = parts.reduce((a, p) => a + (Number(p.received_qty) || 0), 0);
+  const prices = parts.map(p => (p.price === null || p.price === undefined) ? null : Number(p.price));
+  const priced = prices.filter(v => v !== null);
+  const differ = priced.length > 1 && priced.some(v => Math.abs(v - priced[0]) > 0.0001);
+  const amount = parts.reduce((a, p) => a + (Number(p.amount) || 0), 0);
+  const totalLine = (!flags.isDraft && priced.length) ? Math.round(amount).toLocaleString('ru-RU') + ' ₽' : '';
+  const unit = oi.item_unit || 'шт.';
+  const breakdown = parts.map(p => {
+    const label = _opWtbPartLabel(p);
+    const rec = Number(p.received_qty) > 0 ? ' (принято ' + _opFmtQty(p.received_qty) + ')' : '';
+    const pr = (!flags.isDraft && p.price !== null && p.price !== undefined && differ) ? ' · ' + p.price + ' ₽' : '';
+    const alloc = (flags.canManage && !['received', 'closed', 'cancelled'].includes(o.status) && !(p.received_qty > 0))
+      ? ' <button type="button" class="btn btn-secondary btn-small" data-alloc-open="' + p.id + '" onclick="openLineAllocation(' + p.id + ', ' + o.id + ')">Распределить</button>' : '';
+    const del = (flags.canEdit && o.status === 'draft')
+      ? ' <button class="btn-icon-warning" onclick="removeOrderItem(' + p.id + ')" title="Убрать эту часть"><i class="ti ti-x"></i></button>' : '';
+    return '<div class="oi-wtb-part" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12px;color:var(--text-light);">' +
+      '<span>' + escapeHtml(label) + ' — ' + _opFmtQty(p.qty) + escapeHtml(rec) + escapeHtml(pr) + '</span>' + alloc + del + '</div>';
+  }).join('');
+  return '<div class="oi-row oi-wtb-merged">' +
+    '<div class="oi-body">' +
+      '<div class="oi-title">' + escapeHtml(oi.supplier_item_name?.trim() || oi.item_name) + '</div>' +
+      '<div class="oi-meta">' +
+        '<span>запрошено ' + _opFmtQty(sum) + ' ' + escapeHtml(unit) + '</span>' +
+        (got > 0 ? '<span class="oi-received">принято ' + _opFmtQty(got) + ' из ' + _opFmtQty(sum) + '</span>' : '') +
+        (!flags.isDraft && priced.length && !differ ? '<span>' + priced[0] + ' ₽/шт</span>' : '') +
+        (differ ? '<span style="color:#9A3412;font-weight:700;">цены различаются</span>' : '') +
+      '</div>' +
+      '<div class="oi-wtb-breakdown" style="margin-top:3px;">' + breakdown + '</div>' +
+    '</div>' +
+    '<div class="oi-total">' + totalLine + '</div>' +
+  '</div>';
+}
+
 function renderSupplyOrderDetail(o) {
   // v2.46.335: служебные пометки «Что закупить» в карточке заказа не показываем.
   function supplyOrderVisibleComment(o, raw) {
@@ -17645,7 +17793,11 @@ function renderSupplyOrderDetail(o) {
       '</div>';
   } else {
     html += '<div class="oi-list">';
-    items.forEach(oi => {
+    // v2.46.361: одинаковые комплектующие из разных договоров — одной строкой,
+    // под ней разбивка «28АГ · ЩУ 001.003 — 5». Строки заказа в БД не сливаются.
+    (typeof _opGroupWtbItems === 'function' ? _opGroupWtbItems(items) : items.map(it => ({ parts: [it] }))).forEach(grp => {
+      const oi = grp.parts[0];
+      if (grp.parts.length > 1) { html += _wtbMergedCardRow(o, grp.parts, { isDraft, canEdit, canManage }); return; }
       const totalLine = (!isDraft && oi.price !== null && oi.price !== undefined) ? Math.round(oi.amount).toLocaleString('ru-RU') + ' ₽' : '';
       const receivedTag = oi.received_qty > 0
         ? '<span class="oi-received">принято ' + oi.received_qty + ' из ' + oi.qty + '</span>'
@@ -19995,6 +20147,7 @@ const HELP_FAQ = [
 // Changelog — что нового, от свежего к старому
 // ВАЖНО: ПРИ КАЖДОМ РЕЛИЗЕ Atom CRM добавлять новую запись сюда — первой в массиве!
 const HELP_CHANGELOG = [
+  {version:'v2.46.361',date:'30.12.2026',title:'Заказ поставщику: одинаковые позиции одной строкой',features:['В форме заказа из «Что закупить», в письме и в документе заявки одинаковая комплектующая из разных договоров и щитов показывается одной строкой с суммарным количеством (ORD-617 ТД Электрика: 44 строки → 26).','Строки заказа в базе остаются раздельными по строкам договора (wtb:ci): приход, «в пути» и «Распределить по строкам договора» работают по каждой строке как раньше.','В карточке заказа под схлопнутой строкой — разбивка по договорам и щитам, например «28АГ · ЩУ 001.003 — 5, 28АГ · ЩУ 001.009 — 3». В письмо и документ поставщику разбивка и названия заказчиков не попадают.','Количество схлопнутой строки в форме меняется по частям в разбивке; «название у поставщика» применяется ко всем частям. Если цены частей различаются, строка всё равно одна, а в карточке стоит пометка «цены различаются» — в заявке цен нет.']},
   {version:'v2.46.360',date:'29.12.2026',title:'Почта и MAX: защита от повторной отправки',features:['Во время отправки кнопка блокируется и показывается «Отправляется…». Повторный запрос того же сообщения не отправляет письмо или сообщение MAX второй раз.']},
   {version:'v2.46.359',date:'29.12.2026',title:'Сводный заказ УТМ: материал комплекта и без названий заказчиков',features:['В сводной форме «Сводный заказ на изготовление корпусов УТМ» у каждого комплекта можно выбрать материал: AISI 304, чёрная сталь, оцинкованная сталь — тот же список, что в обычной форме «Изготовление корпусов». По умолчанию стоит текущий материал комплекта.','Выбранный материал попадает в заказ на изготовление, письмо поставщику, ведомость и папки архива по маркам стали.','В письме УТМ, теме, ведомостях, именах файлов архива и комментарии заказа поставщик видит только номер договора (например «27АГ», «28АГ»), без названия заказчика. Наша подпись «ООО «Атомус Групп»» остаётся.']},
   {version:'v2.46.358',date:'29.12.2026',title:'Почта и MAX: поиск по переписке',features:['Поиск по контактам, поставщикам, темам и тексту писем и сообщений MAX с выделением совпадений.','Исправлено отображение HTML-символов в письмах.']},
