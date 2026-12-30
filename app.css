@@ -28286,3 +28286,9 @@ button.sc-chip, .sc-chip[onclick] { cursor: pointer; }
 #mail-reply-send { flex: 0 0 auto; }
 #mail-reply-send[aria-busy="true"] { white-space: nowrap; font-size: 12px; padding: 8px 10px; }
 #mail-reply-text { min-width: 0; }
+
+/* v2.46.361: на узком экране кнопки строки заказа уходят под текст, название не сжимается в столбик */
+@media (max-width: 520px) {
+  .oi-row { flex-wrap: wrap; gap: 6px 10px; }
+  .oi-row .oi-body { flex: 1 1 100%; }
+}

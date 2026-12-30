@@ -1692,10 +1692,18 @@
           (has || (items.length && !miss) ? 'Изменить «Куда»' : 'Назначить «Куда»') + '</button>' +
           (kind === 'service' ? ' <span class="sc-sub">для услуги необязательно</span>' : '') + '</div>';
         if (items.length) {
-          h += '<div class="sc-oc-items">' + items.map(it =>
-            '<div class="sc-oc-item"><span class="sc-oc-name">' + esc(it.supplier_item_name?.trim() || it.item_name || it.component_name || it.name || ('#' + it.id)) + '</span>' +
-            '<span class="sc-sub">' + esc(String(it.qty != null ? it.qty : '')) + ' ' + esc(it.item_unit || it.unit || '') + '</span>' +
-            root.scDestChipHtml(it.dest_type, it.dest_contract_number, 'scOpenDestPicker(' + Number(o.id) + ',[' + Number(it.id) + '],loadSupplyOrderDetail)') + '</div>').join('') + '</div>';
+          // v2.46.361: одинаковые комплектующие из разных договоров — одной строкой с разбивкой
+          const groups = (typeof _opGroupWtbItems === 'function') ? _opGroupWtbItems(items) : items.map(it => ({ parts: [it] }));
+          h += '<div class="sc-oc-items">' + groups.map(grp => {
+            const it = grp.parts[0];
+            const multi = grp.parts.length > 1;
+            const qty = multi ? grp.parts.reduce((a, p) => a + (Number(p.qty) || 0), 0) : it.qty;
+            const ids = grp.parts.map(p => Number(p.id)).join(',');
+            const br = multi ? '<div class="sc-sub sc-wtb-breakdown" style="flex-basis:100%;">' + grp.parts.map(p => esc((typeof _opWtbPartLabel === 'function' ? _opWtbPartLabel(p) : '') + ' — ' + (typeof _opFmtQty === 'function' ? _opFmtQty(p.qty) : p.qty))).join(', ') + '</div>' : '';
+            return '<div class="sc-oc-item"' + (multi ? ' style="flex-wrap:wrap;"' : '') + '><span class="sc-oc-name">' + esc(it.supplier_item_name?.trim() || it.item_name || it.component_name || it.name || ('#' + it.id)) + '</span>' +
+            '<span class="sc-sub">' + esc(String(qty != null ? (typeof _opFmtQty === 'function' ? _opFmtQty(qty) : qty) : '')) + ' ' + esc(it.item_unit || it.unit || '') + '</span>' +
+            root.scDestChipHtml(it.dest_type, multi ? [...new Set(grp.parts.map(p => p.dest_contract_number || p.contract_number).filter(Boolean))].join(', №') : it.dest_contract_number, 'scOpenDestPicker(' + Number(o.id) + ',[' + ids + '],loadSupplyOrderDetail)') + br + '</div>';
+          }).join('') + '</div>';
         }
       }
     }

@@ -176,11 +176,11 @@ test('app-4.js содержит предзаполнение штатной фо
   assert.ok(app4Code.includes('contract_item_id: ctx.contract_item_id'));
 });
 
-test('версия v2.46.360 согласована во всех файлах фронта', () => {
+test('версия v2.46.361 согласована во всех файлах фронта', () => {
   const vj = JSON.parse(fs.readFileSync(path.join(ROOT, 'version.json'), 'utf8'));
-  assert.equal(vj.version, 'v2.46.360');
-  assert.equal(vj.date, '29.12.2026');
-  assert.match(fs.readFileSync(path.join(ROOT, 'app-1.js'), 'utf8'), /APP_VERSION = "v2.46.360"/);
-  assert.match(fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8'), /atomus-v2.46.360/);
-  assert.match(fs.readFileSync(path.join(ROOT, 'app-3.js'), 'utf8'), /version:'v2.46.360'/);
+  assert.equal(vj.version, 'v2.46.361');
+  assert.equal(vj.date, '30.12.2026');
+  assert.match(fs.readFileSync(path.join(ROOT, 'app-1.js'), 'utf8'), /APP_VERSION = "v2.46.361"/);
+  assert.match(fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8'), /atomus-v2.46.361/);
+  assert.match(fs.readFileSync(path.join(ROOT, 'app-3.js'), 'utf8'), /version:'v2.46.361'/);
 });
