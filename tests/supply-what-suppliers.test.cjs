@@ -99,5 +99,5 @@ test('v2.46.337: «Сначала крупные» сортирует по чи�
  assert.doesNotMatch(h.renderSuppliers(),/Нет email/);
 });
 test('v2.46.351: версия',()=>{
- assert.equal(JSON.parse(fs.readFileSync(path.join(__dirname,'../version.json'),'utf8')).version,'v2.46.360');
+ assert.equal(JSON.parse(fs.readFileSync(path.join(__dirname,'../version.json'),'utf8')).version,'v2.46.362');
 });
